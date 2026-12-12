@@ -1,13 +1,13 @@
 import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer
-} from "./store.js";
+} from "./store.js?v=2026121301";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId, parseSpaceLink,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings, matchedVariant, MAX_VARIANTS
-} from "./logic.js";
+} from "./logic.js?v=2026121301";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];

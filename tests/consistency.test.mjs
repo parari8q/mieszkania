@@ -16,14 +16,14 @@ const guide = read("agent/PRZEGLAD.md");
 const html = read("index.html");
 
 test("index.html wskazuje istniejące pliki", () => {
-  for (const m of html.matchAll(/(?:href|src)="([^"]+\.(?:css|js))"/g)) {
+  for (const m of html.matchAll(/(?:href|src)="([^"?]+\.(?:css|js))(?:\?v=\w+)?"/g)) {
     assert.ok(existsSync(join(ROOT, m[1])), `brak pliku ${m[1]}`);
   }
 });
 
 test("lokalne importy modułów istnieją", () => {
   for (const file of ["app.js", "store.js"]) {
-    for (const m of read(file).matchAll(/from "\.\/([^"]+)"/g)) {
+    for (const m of read(file).matchAll(/from "\.\/([^"?]+)(?:\?v=\w+)?"/g)) {
       assert.ok(existsSync(join(ROOT, m[1])), `${file} importuje brakujący ${m[1]}`);
     }
   }
@@ -154,4 +154,14 @@ test("manifest aplikacji wskazuje istniejące ikony, a service worker istniejąc
   const shell = JSON.parse(sw.match(/const SHELL = (\[[\s\S]*?\]);/)[1]);
   for (const f of shell) if (f !== "./") assert.ok(existsSync(join(ROOT, f)), `sw.js zapisuje brakujący plik ${f}`);
   for (const f of ["app.js", "logic.js", "store.js", "styles.css", "settings.js"]) assert.ok(shell.includes(f), `sw.js nie zapisuje ${f}`);
+});
+
+test("pliki strony mają jedną, wspólną wersję w adresach (bez mieszania starych i nowych plików z pamięci przeglądarki)", () => {
+  const refs = [
+    ...[...html.matchAll(/(?:href|src)="((?:app|settings)\.js|styles\.css)(\?v=(\w+))?"/g)].map((m) => [m[1], m[3]]),
+    ...["app.js", "store.js"].flatMap((f) => [...read(f).matchAll(/from "\.\/([\w.]+\.js)(\?v=(\w+))?"/g)].map((m) => [f + " → " + m[1], m[3]]))
+  ];
+  assert.ok(refs.length >= 6, "nie znaleziono odwołań do plików");
+  for (const [name, v] of refs) assert.ok(v, `${name} bez ?v=`);
+  assert.equal(new Set(refs.map((r) => r[1])).size, 1, "różne wersje: " + refs.map((r) => r.join("=")).join(", "));
 });
