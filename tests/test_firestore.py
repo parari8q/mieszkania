@@ -336,6 +336,48 @@ class NoteTests(Base):
         self.assertIn("opublikuj nowe firestore.rules", out)
 
 
+class UrlTests(unittest.TestCase):
+    NOW = utc("2026-12-12T13:00:00Z")
+
+    def test_rent_urls(self):
+        c = {"mode": "wynajem", "roomsMin": 2, "areaMin": 40, "rent": {"maxTotal": 3600, "exceptionMax": 3900}}
+        urls = fs.build_urls(c, self.NOW)
+        self.assertEqual([(u["serwis"], u["strona"]) for u in urls], [("Otodom", 1), ("Otodom", 2), ("OLX", 1), ("OLX", 2)])
+        od, olx = urls[0]["url"], urls[2]["url"]
+        self.assertIn("/wynajem/", od)
+        self.assertIn("roomsNumber=%5BTWO%2CTHREE%2CFOUR%2CFIVE%2CSIX%5D", od)
+        self.assertIn("priceMax=3600", od)
+        self.assertIn("areaMin=40", od)
+        self.assertIn("by=LATEST&direction=DESC", od)
+        self.assertIn("created_at:desc", olx)
+        self.assertIn("filter_float_price:to%5D=3600", olx)
+        self.assertIn("filter_float_m:from%5D=40", olx)
+        self.assertTrue(urls[1]["url"].endswith("&page=2&t=2026121214"), "t w czasie polskim, zmienia się co godzinę")
+        self.assertNotIn("page=", urls[0]["url"])
+
+    def test_buy_urls(self):
+        c = {"mode": "kupno", "roomsMin": 3, "areaMin": 50, "buy": {"maxPrice": 900000, "exceptionMax": 950000}}
+        od, _, olx, _ = [u["url"] for u in fs.build_urls(c, self.NOW)]
+        self.assertIn("/sprzedaz/", od)
+        self.assertIn("roomsNumber=%5BTHREE%2CFOUR%2CFIVE%2CSIX%5D", od)
+        self.assertIn("priceMax=950000", od)
+        self.assertIn("/mieszkania/sprzedaz/", olx)
+
+    def test_urls_fit_fetch_limit_for_extreme_criteria(self):
+        for c in [{"mode": "kupno", "roomsMin": 1, "areaMin": 120, "buy": {"maxPrice": 9999999, "exceptionMax": 99999999}},
+                  {"mode": "wynajem", "roomsMin": 1, "areaMin": 100, "rent": {"maxTotal": 99999, "exceptionMax": 99999}},
+                  {}]:
+            for u in fs.build_urls(c, self.NOW):
+                self.assertLessEqual(len(u["url"]) + len("&r=1234"), fs.URL_MAX, u["url"])
+
+    def test_bad_values_are_clamped(self):
+        urls = fs.build_urls({"mode": "wynajem", "roomsMin": 99, "areaMin": 0, "rent": {}}, self.NOW)
+        self.assertIn("roomsNumber=%5BSIX%5D", urls[0]["url"])
+        self.assertNotIn("roomsNumber", fs.build_urls({"roomsMin": 1}, self.NOW)[0]["url"])
+        self.assertNotIn("priceMax", urls[0]["url"])
+        self.assertNotIn("areaMin", urls[0]["url"])
+
+
 class ConfigTests(unittest.TestCase):
     def test_missing_config_exits(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(fs.os.path, "exists", return_value=False):

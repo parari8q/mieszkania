@@ -15,6 +15,7 @@ Polecenia:
   due                        wypisuje profile, które trzeba teraz przeszukać (kliknięte "Wyszukaj" albo pora z harmonogramu)
   start                      zaznacza, że przegląd profilu właśnie ruszył (strona pokazuje "Trwa wyszukiwanie")
   profiles                   wypisuje aktywne profile: id, nazwa, tryb (wynajem/kupno)
+  urls                       wypisuje gotowe adresy wyników OLX i Otodom dla kryteriów profilu (najnowsze, 2 strony)
   space                      wypisuje profil (nazwa, kryteria, ostatni przegląd) jako JSON
   offers                     wypisuje wszystkie oferty jako JSON
   add plik.json              dodaje nowe oferty z listy JSON; istniejących nie nadpisuje
@@ -209,6 +210,52 @@ def cmd_start():
     print("zaznaczono start przeglądu")
 
 
+OTODOM_ROOMS = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"]
+URL_MAX = 220  # dłuższych adresów narzędzie do pobierania stron nie otwiera
+
+
+def build_urls(criteria, now=None):
+    """Adresy wyników wyszukiwania (najnowsze najpierw) dla kryteriów profilu.
+
+    Parametr t zmienia się co godzinę: wymusza świeżą wersję strony zamiast starej kopii z pamięci podręcznej."""
+    now = now or utcnow()
+    c = criteria or {}
+    buy = c.get("mode") == "kupno"
+    rooms = max(1, min(int(c.get("roomsMin") or 2), 6))
+    area = int(c.get("areaMin") or 0)
+    if buy:
+        b = c.get("buy") or {}
+        price = int(b.get("exceptionMax") or b.get("maxPrice") or 0)
+    else:
+        r = c.get("rent") or {}
+        # czynsz bywa osobno, więc sam najem ok. 300 zł poniżej limitu wyjątków
+        price = max(0, int(r.get("exceptionMax") or r.get("maxTotal") or 0) - 300)
+    t = now.astimezone(WARSAW).strftime("%Y%m%d%H")
+    kind = "sprzedaz" if buy else "wynajem"
+
+    # od 1 pokoju filtr pokoi niczego nie zawęża, a tylko wydłuża adres
+    od_rooms = f"roomsNumber=%5B{'%2C'.join(OTODOM_ROOMS[rooms - 1:])}%5D&" if rooms > 1 else ""
+    otodom = (f"https://www.otodom.pl/pl/wyniki/{kind}/mieszkanie/mazowieckie/warszawa/warszawa/warszawa"
+              f"?{od_rooms}by=LATEST&direction=DESC" + (f"&priceMax={price}" if price else "")
+              + (f"&areaMin={area}" if area else ""))
+    # OLX: bez filtra pokoi (filtr jest dokładny i wydłuża adres ponad limit narzędzia do pobierania stron);
+    # pokoje sprawdza przegląd, a metraż od areaMin i tak odsiewa kawalerki.
+    olx = (f"https://www.olx.pl/nieruchomosci/mieszkania/{kind}/warszawa/?search%5Border%5D=created_at:desc"
+           + (f"&search%5Bfilter_float_price:to%5D={price}" if price else "")
+           + (f"&search%5Bfilter_float_m:from%5D={area}" if area else ""))
+    out = []
+    for serwis, base_url in (("Otodom", otodom), ("OLX", olx)):
+        for page in (1, 2):
+            out.append({"serwis": serwis, "strona": page,
+                        "url": base_url + (f"&page={page}" if page > 1 else "") + f"&t={t}"})
+    return out
+
+
+def cmd_urls():
+    space = unfields(call("GET", base()))
+    print(json.dumps(build_urls(space.get("criteria")), ensure_ascii=False, indent=2))
+
+
 def cmd_profiles():
     out = [{"id": p["id"], "name": p.get("name", ""), "mode": (p.get("criteria") or {}).get("mode", "wynajem"),
             "lastReview": p.get("lastReview")} for p in list_profiles()]
@@ -333,7 +380,7 @@ def main():
     if profile:
         CFG["PROFILE_ID"] = profile
     cmd, args = argv[0], argv[1:]
-    table = {"due": cmd_due, "start": cmd_start, "profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
+    table = {"urls": cmd_urls, "due": cmd_due, "start": cmd_start, "profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
              "patch": cmd_patch, "avoid": cmd_avoid, "reviewed": cmd_reviewed}
     if cmd not in table:
         sys.exit(__doc__)

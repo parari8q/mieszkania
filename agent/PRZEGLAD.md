@@ -28,15 +28,14 @@ Przejrzyj oferty ze statusem `odrzucona` i ich `opinia`. Jeśli ta sama cecha po
 Rób to tylko przy pierwszym przeglądzie profilu danego dnia (gdy `lastReview` z kroku 1 jest z wcześniejszego dnia). Dla ofert ze statusem `nowa` albo `ulubiona` otwórz `link` (WebFetch; jeśli odmówi, WebSearch po ID ogłoszenia). Niedostępne (nieaktywne, usunięte, przekierowanie na listę, 404/410) → `python3 agent/firestore.py status ID nieaktualna`. Gdy nie da się ustalić, zostaw i wymień w podsumowaniu. Przy okazji uzupełnij brakującą `dataOgloszenia` przez `patch`.
 
 ## 4. Wyszukiwanie
-Zbuduj adresy z kryteriów (najnowsze najpierw, po dwie pierwsze strony z każdego serwisu; druga strona: `&page=2`):
-- Otodom wynajem: `https://www.otodom.pl/pl/wyniki/wynajem/mieszkanie/mazowieckie/warszawa/warszawa/warszawa?limit=36&roomsNumber=%5B{POKOJE}%5D&priceMax={CENA}&by=LATEST&direction=DESC`
-- Otodom kupno: to samo z `/sprzedaz/` zamiast `/wynajem/`
-- OLX wynajem: `https://www.olx.pl/nieruchomosci/mieszkania/wynajem/warszawa/?search%5Border%5D=created_at:desc&search%5Bfilter_float_price:to%5D={CENA}` plus `&search%5Bfilter_enum_rooms%5D%5B0%5D=two` (kolejne pokoje: `[1]=three`, `[2]=four`)
-- OLX kupno: to samo z `/sprzedaz/`
+Adresy wyników weź z `python3 agent/firestore.py --profile ID urls` (Otodom i OLX, po dwie strony, najnowsze najpierw, z ceną, metrażem i pokojami z kryteriów). Nie składaj ich sam. Otwórz każdy przez WebFetch i w prompcie poproś o listę ogłoszeń z tytułem, ceną, metrażem, pokojami, dzielnicą, pełnym adresem ogłoszenia i datą dodania.
 
-`{POKOJE}` to lista od `roomsMin` w górę, np. `TWO%2CTHREE%2CFOUR`. `{CENA}`: przy wynajmie `rent.exceptionMax` minus ok. 400 zł (czynsz bywa osobno), przy kupnie `buy.exceptionMax`.
-
-WebFetch potrafi zwrócić starą kopię strony (patrz notatka `retrieved_at`). Jeśli kopia jest starsza niż kilka godzin, zmień kolejność parametrów w adresie (np. przenieś `limit=36` na początek) i pobierz ponownie. Gdy serwis nie zwraca linków albo świeżych wyników, napisz to w podsumowaniu.
+Gdy wynik jest wadliwy, nie poddawaj się po pierwszej próbie:
+- **stara kopia** (daty sprzed kilku dni, notatka o `retrieved_at` sprzed kilku godzin) albo **lista nieposortowana od najnowszych**: dopisz do adresu `&r=` z dowolnymi 4 cyframi (np. aktualna minuta i sekunda) i pobierz ponownie; maksymalnie 2 powtórki na adres;
+- **OLX**: na górze listy są ogłoszenia wyróżnione (starsze, poza kolejnością), pomiń je i patrz na daty „Dzisiaj o …” / „wczoraj”. Adres OLX nie filtruje pokoi, więc liczbę pokoi sprawdzasz sam (z tytułu albo z ogłoszenia).
+- **lista bez linków do ogłoszeń** (częste na OLX): poproś WebFetch wprost o adresy URL ogłoszeń (`/d/oferta/...` na OLX, `/pl/oferta/...` na Otodom); jeśli dalej ich nie ma, wyszukaj obiecujące oferty przez WebSearch (np. `site:olx.pl mieszkanie 3 pokoje Targówek Trocka`);
+- **serwis nie odpowiada**: spróbuj drugiej strony wyników i WebSearch (np. `otodom wynajem mieszkanie warszawa 2 pokoje`), potem napisz to w notce.
+- **pojedyncze ogłoszenie się nie otwiera**: spróbuj raz jeszcze z `?r=1234`, potem znajdź je przez WebSearch po ID z adresu albo po tytule i ulicy. Nie odrzucaj obiecującej oferty tylko dlatego, że za pierwszym razem się nie otworzyła.
 
 Bierz pod uwagę ogłoszenia dodane lub odświeżone od poprzedniego przeglądu profilu (`lastReview`), ale nie dawniej niż ok. 30 godzin; przy pierwszym przeglądzie profilu (brak `lastReview`) do ok. 7 dni. Pomiń te, których identyfikator jest już wśród ofert (id oferty to `otodom-ID....` albo `olx-ID....`). Ta sama oferta często wisi w obu serwisach: jeśli ulica, metraż, cena i piętro się zgadzają z zapisaną ofertą, pomiń ją.
 
