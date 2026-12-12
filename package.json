@@ -1,0 +1,20 @@
+{
+  "name": "mieszkania",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Aplikacja do szukania mieszkania z codziennym przeglądem ofert",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/logic.test.mjs tests/consistency.test.mjs && python3 -m unittest discover -s tests -p 'test_*.py'",
+    "test:e2e": "node --test --test-concurrency=1 tests/e2e.test.mjs",
+    "test:rules": "firebase emulators:exec --only firestore --project demo-mieszkania \"node --test tests/rules/rules.test.mjs\"",
+    "test:all": "npm test && npm run test:e2e && npm run test:rules",
+    "start": "python3 -m http.server 8000"
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "3.0.4",
+    "firebase": "10.14.1",
+    "firebase-tools": "13.35.1",
+    "playwright": "1.63.0"
+  }
+}

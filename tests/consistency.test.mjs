@@ -1,0 +1,118 @@
+// Testy spójności między stroną, regułami Firestore, pomocnikiem przeglądu i jego instrukcją.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { STATUSES, defaultCriteria } from "../logic.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+const read = (p) => readFileSync(join(ROOT, p), "utf8");
+const app = read("app.js");
+const store = read("store.js");
+const rules = read("firestore.rules");
+const py = read("agent/firestore.py");
+const guide = read("agent/PRZEGLAD.md");
+const html = read("index.html");
+
+test("index.html wskazuje istniejące pliki", () => {
+  for (const m of html.matchAll(/(?:href|src)="([^"]+\.(?:css|js))"/g)) {
+    assert.ok(existsSync(join(ROOT, m[1])), `brak pliku ${m[1]}`);
+  }
+});
+
+test("lokalne importy modułów istnieją", () => {
+  for (const file of ["app.js", "store.js"]) {
+    for (const m of read(file).matchAll(/from "\.\/([^"]+)"/g)) {
+      assert.ok(existsSync(join(ROOT, m[1])), `${file} importuje brakujący ${m[1]}`);
+    }
+  }
+});
+
+test("reguły pozwalają zapisać każde pole dokumentu wyszukiwarki, które zapisują strona i pomocnik", () => {
+  const allowed = [...rules.match(/hasOnly\(\[([^\]]+)\]\)/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const written = new Set();
+  // strona: createSpace(id, { name, criteria, createdAt }) i saveSpace(spaceId, { ...: })
+  const topKeys = (src, start) => {
+    // klucze najwyższego poziomu obiektu zaczynającego się od nawiasu w pozycji start
+    const keys = []; let depth = 0;
+    for (let i = start; i < src.length; i++) {
+      const ch = src[i];
+      if (ch === "{" || ch === "(" || ch === "[") depth++;
+      else if (ch === "}" || ch === ")" || ch === "]") { depth--; if (depth === 0) break; }
+      else if (depth === 1) {
+        const m = /^(\w+):/.exec(src.slice(i));
+        if (m && !/\w/.test(src[i - 1])) { keys.push(m[1]); i += m[1].length; }
+      }
+    }
+    return keys;
+  };
+  for (const m of app.matchAll(/saveSpace\(spaceId, \{/g)) topKeys(app, m.index + m[0].length - 1).forEach((k) => written.add(k));
+  const docAt = app.indexOf("const doc = {");
+  topKeys(app, docAt + "const doc = ".length).forEach((k) => written.add(k));
+  assert.ok(written.has("criteria") && written.has("name"), "nie znaleziono zapisów strony");
+  // pomocnik: updateMask.fieldPaths na dokumencie wyszukiwarki
+  for (const m of py.matchAll(/"updateMask\.fieldPaths", "([\w.]+)"/g)) written.add(m[1].split(".")[0]);
+  for (const k of written) assert.ok(allowed.includes(k), `reguły nie pozwalają na pole ${k}`);
+});
+
+test("statusy są takie same w stronie, pomocniku i instrukcji", () => {
+  const pyStatuses = py.match(/status not in \(([^)]+)\)/)[1].match(/"(\w+)"/g).map((s) => s.replaceAll('"', ""));
+  assert.deepEqual(pyStatuses, STATUSES);
+  for (const s of STATUSES) assert.ok(guide.includes("`" + s + "`") || guide.includes(s), `instrukcja nie wspomina statusu ${s}`);
+});
+
+test("każde pole oferty z instrukcji jest obsłużone na stronie", () => {
+  const table = guide.split("| pole | znaczenie |")[1].split("\n\n")[0];
+  const fields = [...table.matchAll(/^\| `([^`]+)`(?:, `([^`]+)`)?(?:, `([^`]+)`)? \|/gm)].flatMap((m) => m.slice(1).filter(Boolean));
+  assert.ok(fields.length >= 15, "nie znaleziono tabeli pól");
+  const used = new Set([...app.matchAll(/\bo\.(\w+)/g)].map((m) => m[1]));
+  for (const f of fields) {
+    if (f === "id") continue;
+    assert.ok(used.has(f) || app.includes(f), `strona nie wyświetla pola ${f}`);
+  }
+});
+
+test("każde pole kryteriów opisane w instrukcji istnieje w domyślnych kryteriach", () => {
+  const c = defaultCriteria();
+  const paths = [...guide.matchAll(/`((?:rent|buy)\.\w+|roomsMin|areaMin|districts|balcony|elevator|avoidGroundFloor|nearMetro|parking|avoid|notes|perDay|mode)`/g)].map((m) => m[1]);
+  assert.ok(paths.length > 15);
+  for (const p of new Set(paths)) {
+    const val = p.split(".").reduce((o, k) => (o ? o[k] : undefined), c);
+    assert.notEqual(val, undefined, `instrukcja używa ${p}, którego nie ma w kryteriach`);
+  }
+});
+
+test("pomocnik zna wszystkie polecenia opisane w instrukcji", () => {
+  const cmds = new Set([...guide.matchAll(/agent\/firestore\.py (\w+)/g)].map((m) => m[1]));
+  const table = py.match(/table = \{([\s\S]+?)\}/)[1];
+  for (const c of cmds) {
+    if (c === "--help") continue;
+    assert.ok(table.includes(`"${c}"`), `brak polecenia ${c}`);
+  }
+});
+
+test("strona zapisuje dane tylko przez warstwę store.js", () => {
+  assert.ok(!/firebase-firestore/.test(app), "app.js nie powinien importować Firestore bezpośrednio");
+  assert.ok(/firebasejs\/[\d.]+\/firebase-app\.js/.test(store));
+  const vApp = store.match(/firebasejs\/([\d.]+)\/firebase-app/)[1];
+  const vFs = store.match(/firebasejs\/([\d.]+)\/firebase-firestore/)[1];
+  assert.equal(vApp, vFs, "wersje modułów Firebase muszą być takie same");
+});
+
+test("tekst z bazy nie trafia do innerHTML", () => {
+  for (const f of ["app.js", "store.js", "logic.js"]) {
+    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(read(f)), `${f} używa HTML z tekstu`);
+  }
+});
+
+test("konfiguracja Firebase ma wszystkie pola", () => {
+  const cfg = read("firebase-config.js");
+  for (const k of ["apiKey", "authDomain", "projectId", "storageBucket", "messagingSenderId", "appId"]) {
+    assert.ok(cfg.includes(k + ":"), `brak ${k}`);
+  }
+});
+
+test("identyfikator wyszukiwarki nie jest zapisany w repozytorium", () => {
+  assert.ok(read(".gitignore").includes("agent/config.json"));
+});

@@ -1,0 +1,194 @@
+"""Testy pomocnika agent/firestore.py bez sieci (zapytania HTTP są podmienione)."""
+import io
+import json
+import os
+import sys
+import unittest
+import urllib.parse
+from contextlib import redirect_stdout
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "agent"))
+import firestore as fs  # noqa: E402
+
+
+class FakeFirestore:
+    """Minimalna atrapa REST API Firestore: przechowuje dokumenty w słowniku."""
+
+    def __init__(self):
+        self.docs = {}
+        self.calls = []
+
+    def urlopen(self, req, context=None, timeout=None):
+        url = urllib.parse.urlparse(req.full_url)
+        q = urllib.parse.parse_qs(url.query)
+        path = urllib.parse.unquote(url.path.split("/documents/", 1)[1])
+        body = json.loads(req.data) if req.data else None
+        self.calls.append((req.get_method(), path, q, body))
+        assert q.get("key") == ["KLUCZ"], "brak klucza API"
+        if req.get_method() == "GET":
+            if path in self.docs:
+                return self._resp({"name": "x/" + path, "fields": self.docs[path]})
+            prefix = path + "/"
+            docs = [{"name": "x/" + k, "fields": v} for k, v in self.docs.items()
+                    if k.startswith(prefix) and "/" not in k[len(prefix):]]
+            return self._resp({"documents": docs})
+        if req.get_method() == "PATCH":
+            exists = path in self.docs
+            if q.get("currentDocument.exists") == ["false"] and exists:
+                raise fs.urllib.error.HTTPError(req.full_url, 409, "exists", {}, io.BytesIO(b"ALREADY_EXISTS"))
+            if q.get("currentDocument.exists") == ["true"] and not exists:
+                raise fs.urllib.error.HTTPError(req.full_url, 404, "missing", {}, io.BytesIO(b"NOT_FOUND"))
+            mask = q.get("updateMask.fieldPaths")
+            if mask:
+                cur = self.docs.setdefault(path, {})
+                for m in mask:
+                    top = m.split(".")[0]
+                    cur[top] = body["fields"][top]
+            else:
+                self.docs[path] = body["fields"]
+            return self._resp({})
+        raise AssertionError("nieoczekiwana metoda")
+
+    @staticmethod
+    def _resp(obj):
+        r = io.BytesIO(json.dumps(obj).encode())
+        r.__enter__ = lambda s=r: s
+        r.__exit__ = lambda *a: False
+        return r
+
+
+SPACE = "spaces/abcdefghijkmnop"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        fs.CFG = {"FIREBASE_PROJECT": "proj", "FIREBASE_API_KEY": "KLUCZ", "SPACE_ID": "abcdefghijkmnop"}
+        self.fake = FakeFirestore()
+        self.fake.docs[SPACE] = fs.fields({"name": "Test", "criteria": {"mode": "wynajem", "avoid": [{"text": "Ciemne meble", "auto": False}], "rent": {"maxTotal": 3600}}})
+        p = mock.patch.object(fs.urllib.request, "urlopen", self.fake.urlopen)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def run_cmd(self, fn, *args):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            fn(*args)
+        return out.getvalue()
+
+
+class ConversionTests(unittest.TestCase):
+    def test_round_trip(self):
+        data = {"a": 1, "b": 2.5, "c": "tekst ąę", "d": True, "e": None, "f": [1, "x", {"g": False}], "h": {}}
+        self.assertEqual(fs.unfields({"fields": fs.fields(data)}), data)
+
+    def test_bool_is_not_integer(self):
+        self.assertEqual(fs.to_value(True), {"booleanValue": True})
+        self.assertEqual(fs.to_value(3), {"integerValue": "3"})
+
+    def test_unknown_type(self):
+        with self.assertRaises(TypeError):
+            fs.to_value(object())
+
+    def test_empty_array_and_timestamp(self):
+        self.assertEqual(fs.from_value({"arrayValue": {}}), [])
+        self.assertEqual(fs.from_value({"timestampValue": "2026-12-12T10:00:00Z"}), "2026-12-12T10:00:00Z")
+
+
+class CommandTests(Base):
+    def write_json(self, data):
+        path = os.path.join(self.tmp, "o.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+        return path
+
+    def setUp(self):
+        super().setUp()
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+
+    def test_space_prints_criteria(self):
+        out = json.loads(self.run_cmd(fs.cmd_space))
+        self.assertEqual(out["criteria"]["rent"]["maxTotal"], 3600)
+
+    def test_add_new_offers_with_defaults_and_skip_existing(self):
+        path = self.write_json([{"id": "otodom-ID1", "mode": "wynajem", "cena": 2700, "balkon": True},
+                                {"id": "olx-ID2", "cena": 3000}])
+        self.run_cmd(fs.cmd_add, path)
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/otodom-ID1"]})
+        self.assertEqual(doc["status"], "nowa")
+        self.assertRegex(doc["dodano"], r"^\d{4}-\d{2}-\d{2}$")
+        self.assertNotIn("id", doc)
+        # drugi raz: obie pominięte, ocena użytkownika nie znika
+        self.fake.docs[SPACE + "/offers/otodom-ID1"]["ocena"] = fs.to_value(5)
+        path = self.write_json([{"id": "otodom-ID1", "cena": 1}])
+        out = self.run_cmd(fs.cmd_add, path)
+        self.assertIn("pominięto", out)
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/otodom-ID1"]})
+        self.assertEqual(doc["ocena"], 5)
+        self.assertEqual(doc["cena"], 2700)
+
+    def test_add_uses_create_only_precondition(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-ID9", "cena": 1}]))
+        patch = [c for c in self.fake.calls if c[0] == "PATCH"][0]
+        self.assertEqual(patch[2]["currentDocument.exists"], ["false"])
+
+    def test_offers_lists_with_ids(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-A", "cena": 1}, {"id": "olx-B", "cena": 2}]))
+        out = json.loads(self.run_cmd(fs.cmd_offers))
+        self.assertEqual(sorted(o["id"] for o in out), ["olx-A", "olx-B"])
+
+    def test_status_change_and_validation(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-A", "cena": 1}]))
+        self.run_cmd(fs.cmd_status, "olx-A", "nieaktualna")
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/olx-A"]})
+        self.assertEqual(doc["status"], "nieaktualna")
+        self.assertIn("nieaktualnaOd", doc)
+        self.assertEqual(doc["cena"], 1, "zmiana statusu nie rusza innych pól")
+        with self.assertRaises(SystemExit):
+            fs.cmd_status("olx-A", "skasowana")
+
+    def test_status_of_missing_offer_fails(self):
+        with self.assertRaises(SystemExit):
+            fs.cmd_status("olx-NIE-MA", "nieaktualna")
+
+    def test_patch_never_touches_user_fields(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-A", "cena": 1, "opinia": "", "status": "nowa"}]))
+        self.fake.docs[SPACE + "/offers/olx-A"]["opinia"] = fs.to_value("NIE. brzydkie")
+        path = self.write_json({"dataOgloszenia": "2026-12-01", "opinia": "nadpisane", "status": "nowa", "ocena": 1})
+        self.run_cmd(fs.cmd_patch, "olx-A", path)
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/olx-A"]})
+        self.assertEqual(doc["dataOgloszenia"], "2026-12-01")
+        self.assertEqual(doc["opinia"], "NIE. brzydkie")
+        self.assertNotIn("ocena", doc)
+
+    def test_avoid_appends_auto_and_dedupes(self):
+        self.run_cmd(fs.cmd_avoid, "Sypialnia przechodnia")
+        out = self.run_cmd(fs.cmd_avoid, "  ciemne MEBLE ")
+        self.assertIn("już jest", out)
+        crit = fs.unfields({"fields": self.fake.docs[SPACE]})["criteria"]
+        self.assertEqual(crit["avoid"], [{"text": "Ciemne meble", "auto": False},
+                                         {"text": "Sypialnia przechodnia", "auto": True}])
+        self.assertEqual(crit["rent"]["maxTotal"], 3600, "reszta kryteriów zostaje")
+
+    def test_reviewed_sets_only_last_review(self):
+        self.run_cmd(fs.cmd_reviewed)
+        space = fs.unfields({"fields": self.fake.docs[SPACE]})
+        self.assertIn("lastReview", space)
+        self.assertEqual(space["name"], "Test")
+
+
+class ConfigTests(unittest.TestCase):
+    def test_missing_config_exits(self):
+        with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(fs.os.path, "exists", return_value=False):
+            with self.assertRaises(SystemExit):
+                fs.load_config()
+
+    def test_env_config(self):
+        env = {"FIREBASE_PROJECT": "p", "FIREBASE_API_KEY": "k", "SPACE_ID": "abcdefghijkmnop"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fs.os.path, "exists", return_value=False):
+            self.assertEqual(fs.load_config()["SPACE_ID"], "abcdefghijkmnop")
+
+
+if __name__ == "__main__":
+    unittest.main()

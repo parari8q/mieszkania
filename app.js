@@ -1,0 +1,506 @@
+import { DEMO, createSpace, saveSpace, watchSpace, watchOffers, updateOffer } from "./store.js";
+import {
+  DISTRICTS, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, countByStatus,
+  filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId
+} from "./logic.js";
+
+/* ---------- stałe ---------- */
+const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
+const STATUS_TABS = [
+  { key: "nowa", label: "Do oceny" },
+  { key: "ulubiona", label: "Ulubione" },
+  { key: "aktywne", label: "Wszystkie" },
+  { key: "odrzucona", label: "Odrzucone" },
+  { key: "nieaktualna", label: "Nieaktualne" }
+];
+
+/* ---------- pomocnicze ---------- */
+const $app = document.getElementById("app");
+const $tabs = document.getElementById("tabs");
+const $toast = document.getElementById("toast");
+const $spaceName = document.getElementById("spaceName");
+
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") n.className = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (k === "html") continue; // celowo nieobsługiwane: tylko textContent
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat()) {
+    if (c == null || c === false) continue;
+    n.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return n;
+}
+const fmt = new Intl.NumberFormat("pl-PL");
+const money = (v) => (v || v === 0) ? `${fmt.format(Math.round(v))} zł` : "brak danych";
+function toast(msg) {
+  $toast.textContent = msg;
+  $toast.classList.add("show");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => $toast.classList.remove("show"), 2200);
+}
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+/* ---------- stan ---------- */
+const params = new URLSearchParams(location.search);
+const spaceId = params.get("s");
+const state = {
+  space: null,
+  offers: [],
+  view: "offers",
+  status: "nowa",
+  sort: "newest",
+  draft: null,      // edytowane kryteria
+  dirty: false,
+  openOpinion: null
+};
+
+/* ---------- start ---------- */
+if (!spaceId) renderLanding();
+else if (!isValidSpaceId(spaceId)) { $app.replaceChildren(errorBox("Ten link jest niepełny albo uszkodzony.")); }
+else start();
+
+async function start() {
+  $tabs.hidden = false;
+  $tabs.addEventListener("click", (e) => {
+    const b = e.target.closest(".tab");
+    if (!b) return;
+    if (state.view === "criteria" && state.dirty && b.dataset.view !== "criteria") {
+      if (!window.confirm("Masz niezapisane zmiany w kryteriach. Wyjść bez zapisu?")) return;
+      state.dirty = false; state.draft = null;
+    }
+    state.view = b.dataset.view;
+    [...$tabs.children].forEach((t) => t.classList.toggle("is-active", t === b));
+    render();
+    window.scrollTo({ top: 0 });
+  });
+
+  const timer = setTimeout(() => {
+    if (!state.space) $app.replaceChildren(errorBox("Nie udało się wczytać danych. Sprawdź połączenie i odśwież stronę."));
+  }, 10000);
+
+  watchSpace(spaceId, (doc) => {
+    clearTimeout(timer);
+    if (!doc) { $app.replaceChildren(errorBox("Nie ma wyszukiwarki pod tym linkiem. Sprawdź, czy link jest pełny.")); return; }
+    state.space = { ...doc, criteria: mergeDefaults(doc.criteria) };
+    $spaceName.textContent = doc.name || "Szukam mieszkania";
+    document.title = doc.name || "Szukam mieszkania";
+    if (state.view !== "criteria" || !state.dirty) render();
+  }, (err) => { clearTimeout(timer); console.error(err); $app.replaceChildren(errorBox("Brak dostępu do danych (" + (err.code || "błąd") + ").")); });
+
+  watchOffers(spaceId, (offers) => {
+    state.offers = offers;
+    if (state.space && state.view === "offers") render();
+  }, (err) => console.error(err));
+}
+
+function errorBox(msg) {
+  return el("div", { class: "card empty" }, el("h3", {}, "Coś poszło nie tak"), el("p", {}, msg));
+}
+
+function render() {
+  if (!state.space) return;
+  const v = state.view;
+  const nodes = [];
+  if (DEMO) nodes.push(el("div", { class: "demo-banner" }, "Tryb demo: dane zapisują się tylko w tej przeglądarce. Po wklejeniu konfiguracji Firebase będą wspólne dla wszystkich z linkiem."));
+  if (v === "offers") nodes.push(renderOffers());
+  if (v === "criteria") nodes.push(renderCriteria());
+  if (v === "about") nodes.push(renderAbout());
+  $app.replaceChildren(...nodes);
+}
+
+/* ---------- strona startowa ---------- */
+function renderLanding() {
+  $tabs.hidden = true;
+  let mode = "wynajem";
+  const name = el("input", { class: "input", placeholder: "np. Mieszkanie dla Ani", maxlength: "60" });
+  const seg = segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], mode, (m) => { mode = m; });
+  const go = el("button", { class: "btn btn-primary", onclick: async () => {
+    go.disabled = true;
+    const id = randomId();
+    const criteria = defaultCriteria(mode);
+    const doc = { name: name.value.trim() || "Szukam mieszkania", criteria, createdAt: new Date().toISOString() };
+    try {
+      await createSpace(id, doc, DEMO ? demoOffers() : []);
+      location.search = "?s=" + id;
+    } catch (e) {
+      console.error(e); go.disabled = false; toast("Nie udało się utworzyć. Spróbuj ponownie.");
+    }
+  } }, "Utwórz wyszukiwarkę");
+
+  $app.replaceChildren(
+    el("section", { class: "hero" },
+      el("h1", {}, "Spokojne szukanie mieszkania"),
+      el("p", { class: "lead" }, "Ustaw kryteria raz. Codziennie rano pojawią się tu nowe, dopasowane oferty z OLX i Otodom, a Twoje oceny uczą przegląd, czego unikać."),
+      el("div", { class: "card", style: "max-width:460px;margin:0 auto;text-align:left" },
+        el("div", { class: "field" }, el("label", {}, "Nazwa"), name),
+        el("div", { class: "field", style: "margin-top:14px" }, el("span", { class: "label" }, "Czego szukasz?"), seg),
+        el("div", { style: "margin-top:18px" }, go)
+      ),
+      el("div", { class: "steps" },
+        stepCard("1", "Kryteria", "Budżet, metraż, dzielnice i to, czego chcesz unikać."),
+        stepCard("2", "Codzienny przegląd", "Nowe pasujące oferty trafiają do zakładki Oferty."),
+        stepCard("3", "Oceny", "Polub albo odrzuć z powodem. Kolejne przeglądy to uwzględniają.")
+      )
+    )
+  );
+}
+function stepCard(n, t, d) {
+  return el("div", { class: "card step", style: "text-align:left" }, el("b", {}, n), el("h3", { style: "margin:4px 0" }, t), el("p", { class: "hint", style: "margin:0" }, d));
+}
+
+/* ---------- oferty ---------- */
+function renderOffers() {
+  const c = state.space.criteria;
+  const mine = state.offers;
+  const counts = countByStatus(mine, c.mode);
+  const list = sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode);
+
+  const lastAdded = (state.space.lastReview || "").replace("T", ", ") || mine.map((o) => o.dodano || "").sort().pop();
+
+  const head = el("div", { class: "section-head" },
+    el("div", {},
+      el("h1", {}, c.mode === "kupno" ? "Oferty sprzedaży" : "Oferty wynajmu"),
+      el("p", { class: "lead" }, lastAdded ? `Ostatni przegląd: ${lastAdded}` : "Pierwsze oferty pojawią się po najbliższym przeglądzie.")
+    ),
+    segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], c.mode, async (m) => {
+      await saveSpace(spaceId, { criteria: { ...c, mode: m } });
+      toast(m === "kupno" ? "Przełączono na kupno" : "Przełączono na wynajem");
+    }, "small")
+  );
+
+  const stats = el("div", { class: "stats" },
+    statBox(counts.nowa, "do oceny"), statBox(counts.ulubiona, "ulubionych"),
+    statBox(counts.odrzucona, "odrzuconych"), statBox(c.mode === "kupno" ? money(c.buy.maxPrice) : money(c.rent.maxTotal), "budżet")
+  );
+
+  const statusSeg = el("div", { class: "segmented small" },
+    STATUS_TABS.map((t) => el("button", {
+      class: state.status === t.key ? "is-active" : "",
+      onclick: () => { state.status = t.key; render(); }
+    }, `${t.label} ${counts[t.key] ? "(" + counts[t.key] + ")" : ""}`))
+  );
+  const sortSel = el("select", { class: "input", onchange: (e) => { state.sort = e.target.value; render(); } },
+    [["newest", "Najnowsze"], ["cheap", "Najtańsze"], ["big", "Największe"], ["long", "Najdłużej na rynku"], ["rating", "Najwyżej ocenione"]]
+      .map(([v, l]) => el("option", { value: v, selected: state.sort === v }, l))
+  );
+
+  const body = list.length
+    ? el("div", { class: "offers" }, list.map((o) => offerCard(o, c)))
+    : el("div", { class: "card empty" },
+        el("h3", {}, state.status === "nowa" ? "Wszystko ocenione" : "Pusto"),
+        el("p", {}, state.status === "nowa" ? "Nowe oferty pojawią się po kolejnym przeglądzie." : "Nie ma tu jeszcze żadnych ofert."));
+
+  return el("div", {}, head, stats, el("div", { class: "toolbar" }, statusSeg, sortSel), body);
+}
+function statBox(v, l) { return el("div", { class: "stat" }, el("b", {}, v), el("span", {}, l)); }
+
+function offerCard(o, c) {
+  const status = statusOf(o);
+  const isBuy = c.mode === "kupno";
+  const days = daysSince(o.dataOgloszenia);
+  const tot = totalCost(o, c.mode);
+  const url = safeUrl(o.link);
+
+  const facts = [];
+  if (o.metraz) facts.push(el("span", { class: "fact" }, `${String(o.metraz).replace(".", ",")} m²`));
+  if (o.pokoje) facts.push(el("span", { class: "fact" }, `${o.pokoje} pok.`));
+  if (o.pietro != null && o.pietro !== "") facts.push(el("span", { class: "fact" }, `piętro ${o.pietro}${o.winda === true ? ", winda" : o.winda === false ? ", bez windy" : ""}`));
+  facts.push(o.balkon ? el("span", { class: "fact good" }, "balkon") : el("span", { class: "fact warn" }, "bez balkonu"));
+  if (isBuy && pricePerM2(o)) facts.push(el("span", { class: "fact" }, `${fmt.format(pricePerM2(o))} zł/m²`));
+  if (days != null) facts.push(el("span", { class: days > 21 ? "fact good" : "fact" }, days > 21 ? `${days} dni na rynku, można negocjować` : `${days} dni na rynku`));
+  if (o.rokBudowy) facts.push(el("span", { class: "fact" }, `rok ${o.rokBudowy}`));
+  if (o.prywatnie === true) facts.push(el("span", { class: "fact good" }, "bez pośrednika"));
+  if (o.prywatnie === false) facts.push(el("span", { class: "fact" }, "biuro"));
+
+  const priceBox = el("div", { class: "price" },
+    el("b", {}, money(tot)),
+    isBuy
+      ? el("span", {}, "cena")
+      : el("span", {}, o.czynsz ? `${money(o.cena)} + czynsz ${money(o.czynsz)}` : "najem, czynsz do sprawdzenia"),
+    (!isBuy && o.realnie) ? el("span", {}, `realnie ok. ${o.realnie}`) : null
+  );
+
+  const notes = o.uwagi
+    ? el("div", { class: "offer-notes" },
+        o.podsumowanie ? el("p", {}, o.podsumowanie) : null,
+        el("details", {}, el("summary", {}, "Szczegóły i pytania do właściciela"), el("p", {}, o.uwagi)))
+    : (o.podsumowanie ? el("div", { class: "offer-notes" }, el("p", {}, o.podsumowanie)) : null);
+
+  const stars = el("span", { class: "stars", title: "Ocena" },
+    [1, 2, 3, 4, 5].map((n) => el("button", {
+      class: (o.ocena || 0) >= n ? "on" : "", "aria-label": `${n} z 5`,
+      onclick: () => updateOffer(spaceId, o.id, { ocena: o.ocena === n ? 0 : n })
+    }, "★")));
+
+  const likeBtn = el("button", {
+    class: "btn btn-sm" + (status === "ulubiona" ? " is-on-like" : ""),
+    onclick: () => updateOffer(spaceId, o.id, { status: status === "ulubiona" ? "nowa" : "ulubiona" })
+      .then(() => toast(status === "ulubiona" ? "Usunięto z ulubionych" : "Dodano do ulubionych"))
+  }, status === "ulubiona" ? "♥ Ulubione" : "♡ Podoba mi się");
+  const noBtn = el("button", {
+    class: "btn btn-sm" + (status === "odrzucona" ? " is-on-no" : ""),
+    onclick: () => { state.openOpinion = state.openOpinion === o.id ? null : o.id; render(); }
+  }, status === "odrzucona" ? "Odrzucone" : "Nie pasuje");
+  const restoreBtn = (status === "odrzucona" || status === "nieaktualna")
+    ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => updateOffer(spaceId, o.id, { status: "nowa" }).then(() => toast("Przywrócono")) }, "Przywróć")
+    : null;
+  const linkBtn = url ? el("a", { class: "btn btn-sm btn-ghost", href: url, target: "_blank", rel: "noopener noreferrer" }, "Otwórz ogłoszenie ↗") : null;
+
+  const card = el("article", { class: "card offer" },
+    el("div", { class: "offer-main" },
+      el("div", {},
+        el("div", { class: "offer-title" },
+          el("h3", {}, o.dzielnica || "Warszawa"),
+          status === "nowa" ? el("span", { class: "badge new" }, "nowa") : null,
+          o.wyjatek ? el("span", { class: "badge ex" }, "wyjątek") : null,
+          o.serwis ? el("span", { class: "badge src" }, o.serwis) : null),
+        el("div", { class: "offer-addr" }, o.ulica || "")
+      ),
+      priceBox,
+      el("div", { class: "facts" }, facts)
+    ),
+    notes,
+    o.opinia && state.openOpinion !== o.id ? el("div", { class: "offer-notes" }, el("p", { class: "hint" }, "Twoja opinia: " + o.opinia)) : null,
+    el("div", { class: "offer-actions" },
+      el("div", { class: "left" }, likeBtn, noBtn, restoreBtn, stars),
+      el("div", { class: "right" }, linkBtn))
+  );
+
+  if (state.openOpinion === o.id) card.append(opinionBox(o));
+  return card;
+}
+
+function opinionBox(o) {
+  const ta = el("textarea", { class: "input", placeholder: "Co nie pasuje? Np. ciemna kuchnia, sypialnia przechodnia…" });
+  ta.value = o.opinia || "";
+  const picked = new Set();
+  const reasons = el("div", { class: "reasons" }, REJECT_REASONS.map((r) => {
+    const chip = el("span", { class: "chip", onclick: () => {
+      if (picked.has(r)) picked.delete(r); else picked.add(r);
+      chip.classList.toggle("avoid", picked.has(r));
+    } }, r);
+    return chip;
+  }));
+  const save = el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
+    const text = buildRejectOpinion(picked, ta.value);
+    await updateOffer(spaceId, o.id, { status: "odrzucona", opinia: text, odrzuconoDnia: new Date().toISOString().slice(0, 10) });
+    state.openOpinion = null; toast("Odrzucono. Kolejne przeglądy wezmą to pod uwagę."); render();
+  } }, "Odrzuć ofertę");
+  const cancel = el("button", { class: "btn btn-sm btn-ghost", onclick: () => { state.openOpinion = null; render(); } }, "Anuluj");
+  return el("div", { class: "opinion" },
+    el("p", { class: "hint", style: "margin:4px 0 8px" }, "Wybierz powody (opcjonalnie) i dopisz, co nie pasuje:"),
+    reasons, ta, el("div", { style: "display:flex;gap:8px;margin-top:8px" }, save, cancel));
+}
+
+/* ---------- kryteria ---------- */
+function renderCriteria() {
+  if (!state.draft) state.draft = clone(state.space.criteria);
+  const d = state.draft;
+  const markDirty = () => { state.dirty = true; saveBar.hidden = false; };
+  const isBuy = d.mode === "kupno";
+
+  const num = (obj, key, suffix, opts = {}) => {
+    const inp = el("input", { class: "input", type: "number", inputmode: "numeric", min: opts.min ?? 0, step: opts.step ?? 50, value: obj[key] ?? "" });
+    inp.addEventListener("input", () => { obj[key] = inp.value === "" ? 0 : Number(inp.value); markDirty(); });
+    return el("div", { class: "input-suffix" }, inp, el("span", {}, suffix));
+  };
+  const field = (label, sub, control) => el("div", { class: "field" }, el("label", {}, label, sub ? el("span", { class: "sub" }, " " + sub) : null), control);
+  const toggleRow = (title, sub, obj, key) => {
+    const cb = el("input", { type: "checkbox", style: "width:20px;height:20px;accent-color:var(--sage)" });
+    cb.checked = !!obj[key];
+    cb.addEventListener("change", () => { obj[key] = cb.checked; markDirty(); });
+    return el("label", { class: "toggle-row", style: "cursor:pointer" }, el("div", {}, el("div", { class: "t-title" }, title), sub ? el("div", { class: "t-sub" }, sub) : null), cb);
+  };
+  const stepper = (obj, key, min, max) => {
+    const val = el("span", {}, obj[key]);
+    const set = (v) => { obj[key] = Math.min(max, Math.max(min, v)); val.textContent = obj[key]; markDirty(); };
+    return el("div", { class: "stepper" },
+      el("button", { type: "button", "aria-label": "mniej", onclick: () => set(obj[key] - 1) }, "−"), val,
+      el("button", { type: "button", "aria-label": "więcej", onclick: () => set(obj[key] + 1) }, "+"));
+  };
+  const rangeRow = (obj, key, min, max, step, unit) => {
+    const out = el("span", { class: "range-val" }, `${obj[key]} ${unit}`);
+    const r = el("input", { type: "range", min, max, step, value: obj[key] });
+    r.addEventListener("input", () => { obj[key] = Number(r.value); out.textContent = `${obj[key]} ${unit}`; markDirty(); });
+    return el("div", { class: "range-row" }, r, out);
+  };
+  const select = (obj, key, options) => {
+    const s = el("select", { class: "input" }, options.map(([v, l]) => el("option", { value: v, selected: obj[key] === v }, l)));
+    s.addEventListener("change", () => { obj[key] = s.value; markDirty(); });
+    return s;
+  };
+
+  // tryb
+  const modeCard = el("div", { class: "card" },
+    el("div", { class: "section-head" }, el("h2", {}, "Czego szukasz"), el("span", { class: "hint" }, "Oferty i budżet zmieniają się razem z trybem")),
+    segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], d.mode, (m) => { d.mode = m; markDirty(); render(); })
+  );
+
+  // budżet
+  const budget = isBuy
+    ? el("div", { class: "grid grid-3" },
+        field("Maksymalna cena", null, num(d.buy, "maxPrice", "zł", { step: 5000 })),
+        field("Ładne wyjątki do", "(opcjonalnie)", num(d.buy, "exceptionMax", "zł", { step: 5000 })),
+        field("Maks. cena za m²", "(0 = bez limitu)", num(d.buy, "maxPerM2", "zł/m²", { step: 100 })))
+    : el("div", { class: "grid" },
+        field("Budżet miesięczny", "łącznie z czynszem i mediami", num(d.rent, "maxTotal", "zł")),
+        field("Ładne wyjątki do", "dla wyróżniających się mieszkań", num(d.rent, "exceptionMax", "zł")));
+
+  const budgetCard = el("div", { class: "card section" },
+    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget);
+
+  // mieszkanie
+  const flatCard = el("div", { class: "card section" },
+    el("div", { class: "section-head" }, el("h2", {}, "Mieszkanie")),
+    el("div", { class: "grid" },
+      field("Liczba pokoi", "co najmniej", stepper(d, "roomsMin", 1, 6)),
+      field("Metraż", "co najmniej", rangeRow(d, "areaMin", 20, 120, 1, "m²")),
+      field("Balkon", null, select(d, "balcony", [["wymagany", "Wymagany"], ["mile", "Mile widziany"], ["obojetne", "Obojętne"]])),
+      isBuy
+        ? field("Rynek", null, select(d.buy, "market", [["oba", "Pierwotny i wtórny"], ["pierwotny", "Tylko pierwotny"], ["wtorny", "Tylko wtórny"]]))
+        : field("Wprowadzka od", null, (() => { const i = el("input", { class: "input", type: "date", value: d.rent.moveIn || "" }); i.addEventListener("input", () => { d.rent.moveIn = i.value; markDirty(); }); return i; })()),
+      isBuy
+        ? field("Stan", null, select(d.buy, "condition", [["do zamieszkania", "Do zamieszkania"], ["do odswiezenia", "Może być do odświeżenia"], ["do remontu", "Do remontu też"]]))
+        : field("Minimalny okres najmu", "w miesiącach", stepper(d.rent, "minMonths", 1, 36)),
+      field("Ofert dziennie", "maksymalnie", stepper(d, "perDay", 1, 20))
+    ),
+    el("div", { style: "margin-top:12px" },
+      toggleRow("Winda", "pomijaj wyższe piętra bez windy", d, "elevator"),
+      toggleRow("Bez parteru", null, d, "avoidGroundFloor"),
+      toggleRow("Blisko metra", "do ok. 15 minut pieszo", d, "nearMetro"),
+      toggleRow("Miejsce parkingowe", "mile widziane", d, "parking"),
+      isBuy ? toggleRow("Kredyt hipoteczny", "tylko oferty, które da się kupić na kredyt", d.buy, "mortgage") : toggleRow("Umeblowane", "odrzucaj puste mieszkania", d.rent, "furnished"),
+      isBuy ? null : toggleRow("Ze zwierzęciem", "tylko oferty, gdzie zwierzęta są dozwolone", d.rent, "pets")
+    )
+  );
+
+  // dzielnice
+  const distChips = el("div", { class: "chips" }, DISTRICTS.map((name) => {
+    const chip = el("span", { class: "chip " + (d.districts[name] || ""), role: "button", tabindex: "0" }, name);
+    const flip = () => {
+      const next = nextDistrictState(d.districts[name]);
+      if (next) d.districts[name] = next; else delete d.districts[name];
+      chip.className = "chip " + (next || "");
+      markDirty();
+    };
+    chip.addEventListener("click", flip);
+    chip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+    return chip;
+  }));
+  const distCard = el("div", { class: "card section" },
+    el("div", { class: "section-head" }, el("h2", {}, "Dzielnice"), el("span", { class: "hint" }, "Kliknij raz: chcę, drugi raz: odrzucam")),
+    distChips,
+    el("div", { class: "legend" },
+      el("span", {}, el("i", { class: "dot" }), "obojętne"),
+      el("span", {}, el("i", { class: "dot want" }), "preferowane"),
+      el("span", {}, el("i", { class: "dot avoid" }), "odrzucone"))
+  );
+
+  // czego unikać
+  const tags = el("div", { class: "chips" });
+  const drawTags = () => {
+    tags.replaceChildren(...(d.avoid.length ? d.avoid.map((t, i) => el("span", { class: "chip tag" + (t.auto ? " auto" : ""), title: t.auto ? "Dopisane na podstawie Twoich ocen" : "" },
+      t.text, el("button", { class: "x", "aria-label": "usuń", onclick: () => { d.avoid.splice(i, 1); drawTags(); markDirty(); } }, "×")))
+      : [el("span", { class: "hint" }, "Na razie pusto. Dopisz rzeczy, które Ci nie pasują.")]));
+  };
+  drawTags();
+  const tagInput = el("input", { class: "input", placeholder: "np. sypialnia przechodnia, wnętrze w stylu PRL" });
+  const addTag = () => {
+    const v = tagInput.value.trim();
+    if (!v) return;
+    const updated = addAvoid(d.avoid, v);
+    if (updated === d.avoid) { toast("Ta pozycja już jest na liście"); return; }
+    d.avoid = updated; tagInput.value = ""; drawTags(); markDirty();
+  };
+  tagInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addTag(); } });
+  const notes = el("textarea", { class: "input", placeholder: "Wszystko inne, co warto wiedzieć: praca w okolicy, ulubione miejsca, priorytety…" });
+  notes.value = d.notes || "";
+  notes.addEventListener("input", () => { d.notes = notes.value; markDirty(); });
+  const avoidCard = el("div", { class: "card section" },
+    el("div", { class: "section-head" }, el("h2", {}, "Czego unikać"), el("span", { class: "hint" }, "Beżowe pozycje dopisał przegląd na podstawie ocen")),
+    tags,
+    el("div", { class: "add-tag" }, tagInput, el("button", { class: "btn", onclick: addTag }, "Dodaj")),
+    el("div", { class: "field", style: "margin-top:18px" }, el("label", {}, "Dodatkowe uwagi"), notes)
+  );
+
+  const saveBar = el("div", { class: "save-bar", hidden: !state.dirty },
+    el("span", {}, "Masz niezapisane zmiany"),
+    el("div", { style: "display:flex;gap:8px" },
+      el("button", { class: "btn btn-sm btn-ghost", style: "color:#fff;border-color:rgba(255,255,255,.3)", onclick: () => { state.draft = null; state.dirty = false; render(); } }, "Cofnij"),
+      el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
+        try {
+          await saveSpace(spaceId, { criteria: d, criteriaUpdatedAt: new Date().toISOString() });
+          state.dirty = false; state.draft = null; toast("Zapisano kryteria"); render();
+        } catch (e) { console.error(e); toast("Nie udało się zapisać"); }
+      } }, "Zapisz")));
+
+  return el("div", {},
+    el("div", { class: "section-head" }, el("div", {}, el("h1", {}, "Kryteria"), el("p", { class: "lead" }, "Każdy codzienny przegląd czyta te ustawienia."))),
+    modeCard, budgetCard, flatCard, distCard, avoidCard, saveBar);
+}
+
+/* ---------- jak to działa ---------- */
+function renderAbout() {
+  const link = location.href.split("#")[0];
+  const linkInput = el("input", { class: "input", readonly: true, value: link });
+  const nameInput = el("input", { class: "input", value: state.space.name || "", maxlength: "60" });
+  return el("div", {},
+    el("div", { class: "section-head" }, el("h1", {}, "Jak to działa")),
+    el("div", { class: "card" },
+      el("h2", {}, "Codzienny przegląd"),
+      el("p", {}, "Raz dziennie przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
+      el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Dwa razy w tygodniu przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne.")
+    ),
+    el("div", { class: "card section" },
+      el("h2", {}, "Udostępnianie"),
+      el("p", { class: "hint" }, "Każdy, kto ma ten link, może przeglądać oferty i zmieniać kryteria. Nie publikuj go publicznie."),
+      el("div", { class: "share" }, linkInput,
+        el("button", { class: "btn btn-primary", onclick: async () => {
+          try { await navigator.clipboard.writeText(link); toast("Skopiowano link"); }
+          catch { linkInput.select(); toast("Zaznaczono link, skopiuj go ręcznie"); }
+        } }, "Kopiuj"))
+    ),
+    el("div", { class: "card section" },
+      el("h2", {}, "Nazwa"),
+      el("div", { class: "share" }, nameInput,
+        el("button", { class: "btn", onclick: async () => { await saveSpace(spaceId, { name: nameInput.value.trim() || "Szukam mieszkania" }); toast("Zapisano nazwę"); } }, "Zapisz"))
+    )
+  );
+}
+
+/* ---------- elementy wspólne ---------- */
+function segmented(items, active, onPick, size = "") {
+  const wrap = el("div", { class: "segmented " + size, role: "tablist" });
+  items.forEach(([v, l]) => {
+    const b = el("button", { type: "button", class: v === active ? "is-active" : "", onclick: () => {
+      [...wrap.children].forEach((x) => x.classList.toggle("is-active", x === b));
+      onPick(v);
+    } }, l);
+    wrap.append(b);
+  });
+  return wrap;
+}
+
+/* Przykładowe oferty tylko dla trybu demo (nie trafiają do Firebase). */
+function demoOffers() {
+  const today = new Date().toISOString().slice(0, 10);
+  return [
+    { id: "demo-1", mode: "wynajem", serwis: "Otodom", dzielnica: "Bemowo", ulica: "ul. Przykładowa, Górce", metraz: 50, pokoje: 2, pietro: 3, winda: true, balkon: true,
+      cena: 2700, czynsz: 800, realnie: "3650–3700 zł", wyjatek: true, rokBudowy: 1996, prywatnie: false, dataOgloszenia: today, dodano: today, status: "nowa",
+      podsumowanie: "Dwa niezależne pokoje, osobna kuchnia i duża przeszklona loggia. Lekko ponad budżet.",
+      uwagi: "Czynsz 800 zł, zakres niepodany. Kaucja 3500 zł. Biuro, prowizja niepodana. Umeblowane, pełne AGD. Pytania: co obejmuje czynsz, czy start od stycznia." },
+    { id: "demo-2", mode: "wynajem", serwis: "OLX", dzielnica: "Bielany", ulica: "okolice metra Słodowiec", metraz: 39, pokoje: 2, pietro: 3, balkon: true,
+      cena: 2300, czynsz: 800, realnie: "3250–3300 zł", prywatnie: true, dataOgloszenia: "2026-11-15", dodano: today, status: "nowa",
+      podsumowanie: "Tanio i z balkonem, blisko metra. Rok budowy nieznany.",
+      uwagi: "Zapytaj o AGD, stan kuchni i łazienki oraz o układ pokoi." },
+    { id: "demo-3", mode: "wynajem", serwis: "Otodom", dzielnica: "Śródmieście", ulica: "Muranów", metraz: 36, pokoje: 2, pietro: 10, winda: true, balkon: false,
+      cena: 2900, czynsz: 650, realnie: "3700 zł", rokBudowy: 1965, prywatnie: false, dataOgloszenia: today, dodano: today, status: "nowa",
+      podsumowanie: "Ścisłe centrum, ostatnie piętro. Bez balkonu, blok z lat 60.",
+      uwagi: "Sprawdź na zdjęciach standard kuchni i czy pokoje są niezależne." }
+  ];
+}

@@ -1,0 +1,48 @@
+# Szukam mieszkania
+
+Spokojna aplikacja do szukania mieszkania w Warszawie: kryteria (wynajem albo kupno), codziennie dopisywane oferty z OLX i Otodom, oceny i lista rzeczy do unikania. Działa na telefonie i komputerze. Każdy, kto ma link, widzi te same dane na żywo.
+
+- `index.html`, `styles.css`, `app.js`, `store.js` – strona (GitHub Pages)
+- `firebase-config.js` – konfiguracja Firebase (bez niej strona działa w trybie demo)
+- `firestore.rules` – reguły bazy
+- `agent/` – instrukcja i pomocnik dla codziennego przeglądu
+
+## Uruchomienie (jednorazowo, ok. 10 minut)
+
+### 1. Repozytorium i GitHub Pages
+1. Utwórz na GitHubie publiczne repozytorium, np. `mieszkania`, i wrzuć do niego wszystkie pliki z tego folderu.
+2. Settings → Pages → Source: *Deploy from a branch*, gałąź `main`, folder `/ (root)` → Save.
+3. Po minucie strona będzie pod adresem `https://<login>.github.io/mieszkania/`.
+
+### 2. Firebase
+1. Wejdź na https://console.firebase.google.com → *Dodaj projekt* (Google Analytics można wyłączyć).
+2. *Build → Firestore Database → Utwórz bazę danych*, lokalizacja `eur3 (europe-west)`, tryb produkcyjny.
+3. W zakładce *Reguły* wklej zawartość pliku `firestore.rules` i kliknij *Opublikuj*.
+4. *Ustawienia projektu (zębatka) → Twoje aplikacje → ikona `</>`* → nadaj nazwę, bez Hostingu → skopiuj obiekt `firebaseConfig`.
+5. Wklej jego wartości do `firebase-config.js` w repozytorium i zapisz (commit).
+
+Klucz `apiKey` z Firebase nie jest hasłem: jest widoczny w każdej stronie korzystającej z Firebase. Dane chronią reguły i długi, losowy identyfikator w linku.
+
+### 3. Pierwsza wyszukiwarka
+1. Otwórz stronę, wpisz nazwę (np. "Mieszkanie dla Ani"), wybierz wynajem albo kupno i kliknij *Utwórz wyszukiwarkę*.
+2. Adres zmieni się na `...?s=xxxxxxxxxxxx`. Ten pełny link wyślij osobie, dla której szukasz.
+3. Ustawcie kryteria w zakładce *Kryteria*.
+
+### 4. Codzienny przegląd
+Przegląd robi zaplanowane zadanie w Claude. Potrzebuje:
+- dostępu sieciowego do `firestore.googleapis.com` (Claude: Settings → Capabilities → dozwolone domeny),
+- identyfikatora projektu Firebase, klucza `apiKey` i identyfikatora `s` z linku.
+
+Zadanie co dzień klonuje to repozytorium, czyta `agent/PRZEGLAD.md` i wykonuje kroki, zapisując oferty przez `agent/firestore.py`.
+
+## Testy
+Uruchamiają się automatycznie na GitHubie przy każdym wypchnięciu kodu (zakładka *Actions*). Lokalnie:
+
+| polecenie | co sprawdza |
+|---|---|
+| `npm test` | logika aplikacji (`logic.js`), spójność strony, reguł, pomocnika i instrukcji przeglądu, pomocnik `agent/firestore.py` z atrapą Firestore |
+| `npm run test:e2e` | aplikacja w prawdziwej przeglądarce w trybie demo: tworzenie, oceny, odrzucanie, kryteria, kupno, telefon, ochrona przed wstrzyknięciem HTML |
+| `npm run test:rules` | reguły Firestore na emulatorze (potrzebna Java) |
+
+## Rozwój lokalny
+`python3 -m http.server` w tym folderze i wejdź na http://localhost:8000. Bez konfiguracji Firebase strona działa w trybie demo (dane w przeglądarce, trzy przykładowe oferty).
