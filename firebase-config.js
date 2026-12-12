@@ -1,6 +1,7 @@
 // Wklej tu konfigurację z Firebase (Ustawienia projektu > Twoje aplikacje > Konfiguracja SDK).
 // Dopóki są tu wartości "WKLEJ_...", aplikacja działa w trybie demo i zapisuje dane tylko w tej przeglądarce.
-const firebaseConfig = {
+// Słowo "export" jest opcjonalne: aplikacja czyta ten plik jako tekst.
+export const firebaseConfig = {
   apiKey: "AIzaSyCWPm4HBU9b2oIuamit9ocsZz8tlOM3mSs",
   authDomain: "wyszukiwarka-mieszkan.firebaseapp.com",
   projectId: "wyszukiwarka-mieszkan",

@@ -17,6 +17,11 @@ let server, base, browser;
 before(async () => {
   server = createServer(async (req, res) => {
     const path = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    // Testy zawsze w trybie demo, niezależnie od prawdziwej konfiguracji w repozytorium.
+    if (path === "/firebase-config.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript" }).end('export const firebaseConfig = { apiKey: "WKLEJ_KLUCZ" };');
+      return;
+    }
     const file = join(ROOT, path === "/" ? "index.html" : path);
     if (!file.startsWith(ROOT)) { res.writeHead(403).end(); return; }
     try {

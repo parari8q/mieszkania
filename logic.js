@@ -123,3 +123,24 @@ export function randomId(bytes = crypto.getRandomValues(new Uint8Array(16))) {
   return Array.from(bytes, (b) => ID_ALPHABET[b % ID_ALPHABET.length]).join("");
 }
 export const isValidSpaceId = (id) => typeof id === "string" && /^[a-z0-9]{12,40}$/.test(id);
+
+/**
+ * Odczytuje obiekt firebaseConfig z tekstu pliku firebase-config.js, bez wykonywania kodu.
+ * Działa z "export const firebaseConfig = {...}", "const firebaseConfig = {...}" (tak podaje Firebase)
+ * i z komentarzami, apostrofami albo przecinkiem na końcu. Gdy się nie da, zwraca {} (tryb demo).
+ */
+export function parseFirebaseConfig(src) {
+  if (typeof src !== "string") return {};
+  const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'])\/\/.*$/gm, "$1");
+  const at = code.search(/firebaseConfig\s*=\s*\{/);
+  if (at < 0) return {};
+  const start = code.indexOf("{", at);
+  const end = code.indexOf("}", start);
+  if (end < 0) return {};
+  const out = {};
+  const body = code.slice(start + 1, end);
+  for (const m of body.matchAll(/["']?([A-Za-z_$][\w$]*)["']?\s*:\s*(?:"([^"]*)"|'([^']*)')/g)) {
+    out[m[1]] = m[2] ?? m[3];
+  }
+  return out;
+}

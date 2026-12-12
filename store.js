@@ -1,5 +1,14 @@
 // Warstwa danych: Firestore, a bez konfiguracji tryb demo w localStorage.
-import { firebaseConfig } from "./firebase-config.js";
+import { parseFirebaseConfig } from "./logic.js";
+
+// Konfigurację czytamy jako tekst, więc działa z "export const" i bez "export" (tak ją podaje Firebase).
+async function loadConfig() {
+  try {
+    const res = await fetch(new URL("./firebase-config.js", import.meta.url), { cache: "no-cache" });
+    return res.ok ? parseFirebaseConfig(await res.text()) : {};
+  } catch { return {}; }
+}
+export const firebaseConfig = await loadConfig();
 
 export const DEMO = !firebaseConfig.apiKey || firebaseConfig.apiKey.startsWith("WKLEJ");
 

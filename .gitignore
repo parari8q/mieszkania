@@ -1,0 +1,8 @@
+node_modules/
+agent/config.json
+oferty*.json
+__pycache__/
+*.pyc
+firebase-debug.log
+firestore-debug.log
+test-results/

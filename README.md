@@ -19,7 +19,7 @@ Spokojna aplikacja do szukania mieszkania w Warszawie: kryteria (wynajem albo ku
 2. *Build → Firestore Database → Utwórz bazę danych*, lokalizacja `eur3 (europe-west)`, tryb produkcyjny.
 3. W zakładce *Reguły* wklej zawartość pliku `firestore.rules` i kliknij *Opublikuj*.
 4. *Ustawienia projektu (zębatka) → Twoje aplikacje → ikona `</>`* → nadaj nazwę, bez Hostingu → skopiuj obiekt `firebaseConfig`.
-5. Wklej jego wartości do `firebase-config.js` w repozytorium i zapisz (commit).
+5. Wklej jego wartości do `firebase-config.js` w repozytorium i zapisz (commit). Słowo `export` przed `const` jest opcjonalne, aplikacja zadziała z nim i bez niego.
 
 Klucz `apiKey` z Firebase nie jest hasłem: jest widoczny w każdej stronie korzystającej z Firebase. Dane chronią reguły i długi, losowy identyfikator w linku.
 

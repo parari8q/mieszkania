@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, modeOf,
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
-  randomId, isValidSpaceId
+  randomId, isValidSpaceId, parseFirebaseConfig
 } from "../logic.js";
 
 const NOW = new Date(2026, 11, 12, 15, 0); // 12.12.2026, czas lokalny
@@ -147,4 +147,23 @@ test("identyfikatory wyszukiwarek są długie, losowe i poprawne", () => {
 
 test("statusy są kompletne", () => {
   assert.deepEqual(STATUSES, ["nowa", "ulubiona", "odrzucona", "nieaktualna"]);
+});
+
+test("konfiguracja Firebase działa z export i bez (tak jak podaje ją konsola Firebase)", () => {
+  const body = `{\n  apiKey: "AIzaXYZ",\n  authDomain: "p.firebaseapp.com",\n  projectId: "p",\n  appId: "1:2:web:3"\n};`;
+  const want = { apiKey: "AIzaXYZ", authDomain: "p.firebaseapp.com", projectId: "p", appId: "1:2:web:3" };
+  assert.deepEqual(parseFirebaseConfig("export const firebaseConfig = " + body), want);
+  assert.deepEqual(parseFirebaseConfig("// komentarz\nconst firebaseConfig = " + body), want);
+  assert.deepEqual(parseFirebaseConfig("var firebaseConfig=" + body.replace(/"/g, "'")), want);
+  assert.deepEqual(parseFirebaseConfig('const firebaseConfig = { "apiKey": "k", projectId: "p", };'), { apiKey: "k", projectId: "p" });
+  assert.deepEqual(parseFirebaseConfig("/* stary: firebaseConfig = { apiKey: 'zly' } */ const firebaseConfig = { apiKey: 'dobry' };"), { apiKey: "dobry" });
+  assert.deepEqual(parseFirebaseConfig(""), {});
+  assert.deepEqual(parseFirebaseConfig("cokolwiek"), {});
+  assert.deepEqual(parseFirebaseConfig(null), {});
+});
+
+test("prawdziwy plik firebase-config.js z repozytorium daje się odczytać", async () => {
+  const { readFileSync } = await import("node:fs");
+  const cfg = parseFirebaseConfig(readFileSync(new URL("../firebase-config.js", import.meta.url), "utf8"));
+  assert.ok(cfg.apiKey && cfg.projectId, "brak apiKey albo projectId");
 });
