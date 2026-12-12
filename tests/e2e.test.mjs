@@ -443,3 +443,44 @@ test("notka z ostatniego wyszukiwania jest widoczna nad ofertami", async () => {
   assert.match(await page.locator(".search-bar").textContent(), /Ostatnie wyszukiwanie:/);
   await page.context().close();
 });
+
+test("karta oferty: pełny koszt, zmiana ceny, okolica i czerwone flagi z uzasadnieniem", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const bemowo = offers(page).filter({ has: page.locator("h3", { hasText: "Bemowo" }) });
+  const price = bemowo.locator(".price");
+  assert.equal((await price.locator("b").textContent()).replace(/\s/g, ""), "3700zł", "najem + czynsz + media w jednej liczbie");
+  assert.match(await price.textContent(), /najem 2\s?700 \+ czynsz 800 \+ media ok\. 200/);
+  assert.match(await price.locator(".price-down").textContent(), /taniej o 200\s*zł od 28\.11/);
+  await bemowo.locator("summary").click();
+  assert.match(await bemowo.locator("details").textContent(), /2\s?900 zł \(28\.11\) → 2\s?700 zł \(5\.12\)/);
+  assert.match(await bemowo.locator(".offer-area").textContent(), /Księcia Janusza/);
+  assert.equal(await bemowo.locator(".flags").count(), 0, "bez flag nie ma ramki");
+
+  const bielany = offers(page).filter({ has: page.locator("h3", { hasText: "Bielany" }) });
+  assert.equal(await bielany.locator(".badge.flag").count(), 1);
+  assert.equal(await bielany.locator(".flags li").count(), 2);
+  assert.match(await bielany.locator(".flags").textContent(), /mediana 3100 zł/);
+
+  const muranow = offers(page).filter({ has: page.locator("h3", { hasText: "Śródmieście" }) });
+  assert.match(await muranow.locator(".price").textContent(), /realnie ok\. 3700/, "stare oferty bez pola media jak dotąd");
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("duplikaty: jedno mieszkanie z dwóch ogłoszeń to jedna karta, a decyzja dotyczy obu", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  assert.equal(await offers(page).count(), 3, "4 ogłoszenia, 3 mieszkania");
+  const bemowo = offers(page).filter({ has: page.locator("h3", { hasText: "Bemowo" }) });
+  assert.equal(await bemowo.count(), 1);
+  assert.equal(await bemowo.locator(".also-on a", { hasText: "OLX" }).getAttribute("href"), "https://www.olx.pl/");
+  await bemowo.getByRole("button", { name: "Nie pasuje" }).click();
+  await bemowo.getByRole("button", { name: "Odrzuć ofertę" }).click();
+  assert.equal(await offers(page).count(), 2, "odrzucenie chowa oba ogłoszenia");
+  assert.match(await statusTab(page, "Odrzucone").textContent(), /\(1\)/);
+  await statusTab(page, "Odrzucone").click();
+  assert.equal(await offers(page).count(), 1);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});

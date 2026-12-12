@@ -277,3 +277,15 @@ textarea.input { min-height: 84px; resize: vertical; }
 }
 .review-note { flex-basis: 100%; margin: 4px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; color: var(--text); line-height: 1.5; }
 .review-note b { font-weight: 600; color: var(--sage-dark); }
+
+/* pełny koszt, historia ceny, czerwone flagi, okolica, duplikaty */
+.price .price-down { color: var(--sage-dark); font-weight: 600; }
+.price .price-up { color: var(--rose); font-weight: 600; }
+.offer-area { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.badge.flag { background: var(--rose-soft); color: var(--rose); }
+.flags { margin: 0 20px 10px; padding: 8px 12px; border-radius: 10px; background: var(--rose-soft); border: 1px solid #E3C9C1; color: var(--text); font-size: 13px; }
+.flags b { color: var(--rose); font-size: 13px; }
+.flags ul { margin: 4px 0 0; padding-left: 18px; }
+.flags li { margin: 2px 0; }
+.also-on { color: var(--muted); font-size: 13px; margin-right: 6px; }
+.also-on a { color: var(--sage-dark); }

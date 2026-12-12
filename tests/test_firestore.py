@@ -165,6 +165,42 @@ class CommandTests(Base):
         self.assertEqual(doc["opinia"], "NIE. brzydkie")
         self.assertNotIn("ocena", doc)
 
+    def test_price_change_builds_history_from_own_observations(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-A", "cena": 3000, "dodano": "2026-12-01", "opinia": "x"}]))
+        out = self.run_cmd(fs.cmd_price, "olx-A", "3000")
+        self.assertIn("bez zmian", out)
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/olx-A"]})
+        self.assertNotIn("historiaCen", doc, "bez zmiany ceny nie ma historii")
+        with mock.patch.object(fs, "today", return_value="2026-12-08"):
+            self.run_cmd(fs.cmd_price, "olx-A", "2 800")
+        with mock.patch.object(fs, "today", return_value="2026-12-10"):
+            self.run_cmd(fs.cmd_price, "olx-A", "2700")
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/olx-A"]})
+        self.assertEqual(doc["cena"], 2700)
+        self.assertEqual(doc["historiaCen"], [{"data": "2026-12-01", "cena": 3000}, {"data": "2026-12-08", "cena": 2800},
+                                              {"data": "2026-12-10", "cena": 2700}])
+        self.assertEqual(doc["opinia"], "x", "inne pola bez zmian")
+
+    def test_price_validation_and_missing_offer(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-A", "cena": 3000}]))
+        for bad in ("abc", "0", "-5"):
+            with self.assertRaises(SystemExit):
+                fs.cmd_price("olx-A", bad)
+        with self.assertRaises(SystemExit):
+            fs.cmd_price("olx-NIE-MA", "2000")
+
+    def test_also_adds_other_listing_once(self):
+        self.run_cmd(fs.cmd_add, self.write_json([{"id": "otodom-A", "cena": 3000, "link": "https://www.otodom.pl/pl/oferta/a"}]))
+        self.run_cmd(fs.cmd_also, "otodom-A", "OLX", "https://www.olx.pl/d/oferta/b.html?reason=x#y")
+        out = self.run_cmd(fs.cmd_also, "otodom-A", "OLX", "https://www.olx.pl/d/oferta/b.html")
+        self.assertIn("już jest", out)
+        out = self.run_cmd(fs.cmd_also, "otodom-A", "Otodom", "https://www.otodom.pl/pl/oferta/a")
+        self.assertIn("już jest", out, "własny link nie jest duplikatem")
+        doc = fs.unfields({"fields": self.fake.docs[SPACE + "/offers/otodom-A"]})
+        self.assertEqual(doc["takzeNa"], [{"serwis": "OLX", "link": "https://www.olx.pl/d/oferta/b.html"}])
+        with self.assertRaises(SystemExit):
+            fs.cmd_also("otodom-A", "X", "http://zly.pl/a")
+
     def test_avoid_appends_auto_and_dedupes(self):
         self.run_cmd(fs.cmd_avoid, "Sypialnia przechodnia")
         out = self.run_cmd(fs.cmd_avoid, "  ciemne MEBLE ")

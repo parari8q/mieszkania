@@ -55,10 +55,92 @@ export function daysSince(dateStr, now = new Date()) {
   return Math.max(0, Math.round((today - start) / 86400000));
 }
 
-/** Koszt do porównań: przy wynajmie najem + czynsz, przy kupnie cena. */
+const num = (v) => (typeof v === "number" && isFinite(v) ? v : 0);
+const isNum = (v) => typeof v === "number" && isFinite(v);
+
+/** Koszt do porównań: przy wynajmie najem + czynsz + szacowane media, przy kupnie cena. */
 export function totalCost(o, mode) {
-  const num = (v) => (typeof v === "number" && isFinite(v) ? v : 0);
-  return mode === "kupno" ? num(o.cena) : num(o.cena) + num(o.czynsz);
+  return mode === "kupno" ? num(o.cena) : num(o.cena) + num(o.czynsz) + num(o.media);
+}
+
+/**
+ * Pełny koszt miesięczny wynajmu w jednej liczbie i jego składniki.
+ * `media` to szacunek przeglądu (prąd, gaz, internet poza czynszem; 0 = wliczone).
+ * known = false, gdy nie wiadomo, ile wyniosą media (stare oferty bez pola `media`).
+ */
+export function monthlyCost(o) {
+  const parts = [{ label: "najem", value: num(o.cena) }];
+  if (num(o.czynsz) > 0) parts.push({ label: "czynsz", value: num(o.czynsz) });
+  if (num(o.media) > 0) parts.push({ label: "media", value: num(o.media), estimate: true });
+  return { total: parts.reduce((s, p) => s + p.value, 0), parts, known: isNum(o.media) };
+}
+
+/**
+ * Zmiana ceny z własnych zapisów przeglądu (`historiaCen`: [{data, cena}] od najstarszej).
+ * Zwraca { first, last, diff, since } albo null, gdy cena się nie zmieniła lub brak danych.
+ */
+export function priceChange(o) {
+  const h = (Array.isArray(o.historiaCen) ? o.historiaCen : []).filter((x) => x && num(x.cena) > 0);
+  if (h.length < 2) return null;
+  const first = h[0].cena, last = num(o.cena) || h[h.length - 1].cena;
+  if (first === last) return null;
+  return { first, last, diff: last - first, since: h[0].data || null, history: h };
+}
+
+/** Czerwone flagi: lista uzasadnień (tekstów), puste i nie-teksty pomijane, najwyżej 3. */
+export function flagsOf(o) {
+  return (Array.isArray(o.flagi) ? o.flagi : []).map((f) => (typeof f === "string" ? f.trim() : "")).filter(Boolean).slice(0, 3);
+}
+
+/* ---------- duplikaty ---------- */
+/** Ulica do porównań: małe litery, bez polskich znaków, "ul.", nawiasów i dopisków po przecinku. */
+export function normStreet(s) {
+  return String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ł/g, "l")
+    .replace(/\([^)]*\)/g, " ").replace(/\b(ul|al|pl|os)\.?\s/g, " ").split(",")[0]
+    .replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Czy dwie oferty to najpewniej to samo mieszkanie (inny portal albo inny agent):
+ * ta sama ulica, metraż ±1 m², te same pokoje i piętro (gdy znane), cena ±5%.
+ */
+export function sameFlat(a, b) {
+  if (!a || !b || a.id === b.id || modeOf(a) !== modeOf(b)) return false;
+  const split = (s) => { const t = normStreet(s); return { name: t.replace(/\d.*$/, "").trim(), no: (t.match(/\d+/) || [""])[0] }; };
+  const sa = split(a.ulica), sb = split(b.ulica);
+  if (sa.name.length < 4 || sa.name !== sb.name) return false;
+  if (sa.no && sb.no && sa.no !== sb.no) return false; // numer budynku tylko, gdy oba go podają
+  if (!(num(a.metraz) > 0 && num(b.metraz) > 0) || Math.abs(a.metraz - b.metraz) > 1) return false;
+  if (isNum(a.pokoje) && isNum(b.pokoje) && a.pokoje !== b.pokoje) return false;
+  if (isNum(a.pietro) && isNum(b.pietro) && a.pietro !== b.pietro) return false;
+  const ca = num(a.cena), cb = num(b.cena);
+  if (!(ca > 0 && cb > 0)) return false;
+  return Math.abs(ca - cb) / Math.max(ca, cb) <= 0.05;
+}
+
+/** Łączy duplikaty w grupy; kolejność i oferta główna (pierwsza) zgodne z listą wejściową. */
+export function groupDuplicates(list) {
+  const groups = [];
+  for (const o of list) {
+    const g = groups.find((gr) => gr.some((x) => sameFlat(x, o)));
+    if (g) g.push(o); else groups.push([o]);
+  }
+  return groups;
+}
+
+/** Inne ogłoszenia tego samego mieszkania: z grupy duplikatów i z pola `takzeNa`, bez powtórzeń linków. */
+export function otherListings(group) {
+  const [main, ...rest] = group;
+  const seen = new Set([main.link]);
+  const out = [];
+  const push = (serwis, link) => {
+    const url = safeUrl(link);
+    if (!url || seen.has(url)) return;
+    seen.add(url); out.push({ serwis: String(serwis || "ogłoszenie"), link: url });
+  };
+  for (const o of group) for (const t of Array.isArray(o.takzeNa) ? o.takzeNa : []) push(t?.serwis, t?.link);
+  for (const o of rest) push(o.serwis, o.link);
+  return out;
 }
 
 export function pricePerM2(o) {
@@ -68,10 +150,11 @@ export function pricePerM2(o) {
 export const statusOf = (o) => (STATUSES.includes(o.status) ? o.status : "nowa");
 export const modeOf = (o) => (o.mode === "kupno" ? "kupno" : "wynajem");
 
+/** Liczba ofert w każdym statusie; duplikaty tego samego mieszkania liczą się raz. */
 export function countByStatus(offers, mode) {
-  const c = { nowa: 0, ulubiona: 0, odrzucona: 0, nieaktualna: 0 };
-  for (const o of offers) if (modeOf(o) === mode) c[statusOf(o)]++;
-  c.aktywne = c.nowa + c.ulubiona;
+  const c = {};
+  for (const s of STATUSES) c[s] = groupDuplicates(filterOffers(offers, mode, s)).length;
+  c.aktywne = groupDuplicates(filterOffers(offers, mode, "aktywne")).length;
   return c;
 }
 
