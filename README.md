@@ -50,3 +50,5 @@ Uruchamiają się automatycznie na GitHubie przy każdym wypchnięciu kodu (zak�
 
 ## Rozwój lokalny
 `python3 -m http.server` w tym folderze i wejdź na http://localhost:8000. Bez konfiguracji Firebase strona działa w trybie demo (dane w przeglądarce, trzy przykładowe oferty).
+
+**Wersja plików.** `index.html`, `app.js` i `store.js` odwołują się do plików strony z `?v=WERSJA`. Po każdej zmianie kodu strony podbij tę wersję we wszystkich miejscach naraz (test spójności pilnuje, żeby była wszędzie taka sama). Inaczej przeglądarka może przez 10 minut łączyć nowe pliki ze starymi z pamięci podręcznej GitHub Pages.
