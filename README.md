@@ -2,6 +2,8 @@
 
 Spokojna aplikacja do szukania mieszkania w Warszawie: kryteria (wynajem albo kupno), codziennie dopisywane oferty z OLX i Otodom, oceny i lista rzeczy do unikania. Działa na telefonie i komputerze. Każdy, kto ma link, widzi te same dane na żywo.
 
+**Profile:** jedna wyszukiwarka (jeden link) może mieć kilka profili, np. dla dwóch osób. Każdy profil ma własne kryteria, oferty i oceny, a codzienny przegląd szuka dla każdego osobno. Profil wybiera się na górze strony; każde urządzenie pamięta ostatni wybór, a link z `&p=...` (zakładka *Jak to działa*) otwiera od razu konkretny profil. Starsze wyszukiwarki bez profili dostają automatycznie profil „Profil 1” z dotychczasowymi kryteriami.
+
 - `index.html`, `styles.css`, `app.js`, `store.js` – strona (GitHub Pages)
 - `firebase-config.js` – konfiguracja Firebase (bez niej strona działa w trybie demo)
 - `firestore.rules` – reguły bazy
@@ -24,7 +26,7 @@ Spokojna aplikacja do szukania mieszkania w Warszawie: kryteria (wynajem albo ku
 Klucz `apiKey` z Firebase nie jest hasłem: jest widoczny w każdej stronie korzystającej z Firebase. Dane chronią reguły i długi, losowy identyfikator w linku.
 
 ### 3. Pierwsza wyszukiwarka
-1. Otwórz stronę, wpisz nazwę (np. "Mieszkanie dla Ani"), wybierz wynajem albo kupno i kliknij *Utwórz wyszukiwarkę*.
+1. Otwórz stronę, wpisz nazwę (np. "Mieszkanie dla Ani") i imię pierwszego profilu, wybierz wynajem albo kupno i kliknij *Utwórz wyszukiwarkę*. Kolejne profile dodasz przyciskiem *+ Dodaj profil*.
 2. Adres zmieni się na `...?s=xxxxxxxxxxxx`. Ten pełny link wyślij osobie, dla której szukasz.
 3. Ustawcie kryteria w zakładce *Kryteria*.
 

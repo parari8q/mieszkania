@@ -58,14 +58,17 @@ class FakeFirestore:
         return r
 
 
-SPACE = "spaces/abcdefghijkmnop"
+ROOT_SPACE = "spaces/abcdefghijkmnop"
+SPACE = ROOT_SPACE + "/profiles/ania12345678"  # dokument profilu, na którym działają polecenia
 
 
 class Base(unittest.TestCase):
     def setUp(self):
-        fs.CFG = {"FIREBASE_PROJECT": "proj", "FIREBASE_API_KEY": "KLUCZ", "SPACE_ID": "abcdefghijkmnop"}
+        fs.CFG = {"FIREBASE_PROJECT": "proj", "FIREBASE_API_KEY": "KLUCZ", "SPACE_ID": "abcdefghijkmnop",
+                  "PROFILE_ID": "ania12345678"}
         self.fake = FakeFirestore()
-        self.fake.docs[SPACE] = fs.fields({"name": "Test", "criteria": {"mode": "wynajem", "avoid": [{"text": "Ciemne meble", "auto": False}], "rent": {"maxTotal": 3600}}})
+        self.fake.docs[ROOT_SPACE] = fs.fields({"name": "Wyszukiwarka", "createdAt": "2026-12-01"})
+        self.fake.docs[SPACE] = fs.fields({"name": "Test", "createdAt": "2026-12-01", "criteria": {"mode": "wynajem", "avoid": [{"text": "Ciemne meble", "auto": False}], "rent": {"maxTotal": 3600}}})
         p = mock.patch.object(fs.urllib.request, "urlopen", self.fake.urlopen)
         p.start()
         self.addCleanup(p.stop)
@@ -176,6 +179,56 @@ class CommandTests(Base):
         space = fs.unfields({"fields": self.fake.docs[SPACE]})
         self.assertIn("lastReview", space)
         self.assertEqual(space["name"], "Test")
+
+
+class ProfileTests(Base):
+    def add_profile(self, pid, name, created, **extra):
+        self.fake.docs[ROOT_SPACE + "/profiles/" + pid] = fs.fields({"name": name, "createdAt": created,
+                                                                     "criteria": {"mode": extra.pop("mode", "wynajem")}, **extra})
+
+    def test_profiles_lists_active_in_creation_order(self):
+        self.add_profile("kuba12345678", "Kuba", "2026-12-05", mode="kupno")
+        self.add_profile("stary1234567", "Stary", "2026-11-01", archived=True)
+        out = json.loads(self.run_cmd(fs.cmd_profiles))
+        self.assertEqual([(p["id"], p["name"], p["mode"]) for p in out],
+                         [("ania12345678", "Test", "wynajem"), ("kuba12345678", "Kuba", "kupno")])
+
+    def test_single_profile_is_picked_automatically(self):
+        del fs.CFG["PROFILE_ID"]
+        out = json.loads(self.run_cmd(fs.cmd_space))
+        self.assertEqual(out["name"], "Test")
+
+    def test_many_profiles_require_choice(self):
+        del fs.CFG["PROFILE_ID"]
+        self.add_profile("kuba12345678", "Kuba", "2026-12-05")
+        with self.assertRaises(SystemExit) as e:
+            fs.cmd_space()
+        self.assertIn("kuba12345678 (Kuba)", str(e.exception))
+
+    def test_profiles_are_separate(self):
+        self.add_profile("kuba12345678", "Kuba", "2026-12-05")
+        path = os.path.join(__import__("tempfile").mkdtemp(), "o.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump([{"id": "olx-A", "cena": 1}], f)
+        self.run_cmd(fs.cmd_add, path)
+        fs.CFG["PROFILE_ID"] = "kuba12345678"
+        self.assertEqual(json.loads(self.run_cmd(fs.cmd_offers)), [])
+        self.run_cmd(fs.cmd_avoid, "Parter")
+        kuba = fs.unfields({"fields": self.fake.docs[ROOT_SPACE + "/profiles/kuba12345678"]})
+        ania = fs.unfields({"fields": self.fake.docs[SPACE]})
+        self.assertEqual(kuba["criteria"]["avoid"], [{"text": "Parter", "auto": True}])
+        self.assertEqual(len(ania["criteria"]["avoid"]), 1)
+        self.assertIn(SPACE + "/offers/olx-A", self.fake.docs)
+        self.assertNotIn(ROOT_SPACE + "/profiles/kuba12345678/offers/olx-A", self.fake.docs)
+
+    def test_main_parses_profile_flag(self):
+        env = {"FIREBASE_PROJECT": "proj", "FIREBASE_API_KEY": "KLUCZ", "SPACE_ID": "abcdefghijkmnop"}
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fs.os.path, "exists", return_value=False), \
+                mock.patch.object(sys, "argv", ["firestore.py", "--profile", "ania12345678", "space"]), redirect_stdout(out):
+            fs.main()
+        self.assertEqual(json.loads(out.getvalue())["name"], "Test")
+        self.assertEqual(fs.CFG["PROFILE_ID"], "ania12345678")
 
 
 class ConfigTests(unittest.TestCase):

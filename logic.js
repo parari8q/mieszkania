@@ -144,3 +144,31 @@ export function parseFirebaseConfig(src) {
   }
   return out;
 }
+
+/* ---------- profile ---------- */
+export const MAX_PROFILES = 8;
+
+/** Aktywne (nieusunięte) profile w kolejności utworzenia. */
+export function activeProfiles(list) {
+  return (list || []).filter((p) => !p.archived)
+    .sort((a, b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
+}
+
+/** Wybiera profil: z linku (?p=), potem zapamiętany na tym urządzeniu, potem pierwszy. */
+export function pickProfile(list, fromUrl, remembered) {
+  const act = activeProfiles(list);
+  for (const id of [fromUrl, remembered]) if (id && act.some((p) => p.id === id)) return id;
+  return act[0]?.id || null;
+}
+
+/** Nazwa nowego profilu: przycięta, niepusta i różna od istniejących (bez względu na wielkość liter). */
+export function profileNameError(name, list) {
+  const n = String(name || "").trim();
+  if (!n) return "Wpisz nazwę profilu";
+  if (n.length > 30) return "Nazwa może mieć najwyżej 30 znaków";
+  if (activeProfiles(list).some((p) => String(p.name || "").trim().toLowerCase() === n.toLowerCase())) return "Taki profil już jest";
+  if (activeProfiles(list).length >= MAX_PROFILES) return `Można mieć najwyżej ${MAX_PROFILES} profili`;
+  return null;
+}
+
+export const isValidProfileId = (id) => typeof id === "string" && /^[a-z0-9]{8,40}$/.test(id);

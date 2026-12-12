@@ -29,10 +29,10 @@ test("lokalne importy modułów istnieją", () => {
   }
 });
 
-test("reguły pozwalają zapisać każde pole dokumentu wyszukiwarki, które zapisują strona i pomocnik", () => {
-  const allowed = [...rules.match(/hasOnly\(\[([^\]]+)\]\)/)[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
-  const written = new Set();
-  // strona: createSpace(id, { name, criteria, createdAt }) i saveSpace(spaceId, { ...: })
+test("reguły pozwalają zapisać każde pole wyszukiwarki i profilu, które zapisują strona i pomocnik", () => {
+  const lists = [...rules.matchAll(/hasOnly\(\[([^\]]+)\]\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+  assert.equal(lists.length, 2, "oczekiwane dwie listy pól: wyszukiwarka i profil");
+  const [spaceAllowed, profileAllowed] = lists;
   const topKeys = (src, start) => {
     // klucze najwyższego poziomu obiektu zaczynającego się od nawiasu w pozycji start
     const keys = []; let depth = 0;
@@ -47,13 +47,32 @@ test("reguły pozwalają zapisać każde pole dokumentu wyszukiwarki, które zap
     }
     return keys;
   };
-  for (const m of app.matchAll(/saveSpace\(spaceId, \{/g)) topKeys(app, m.index + m[0].length - 1).forEach((k) => written.add(k));
-  const docAt = app.indexOf("const doc = {");
-  topKeys(app, docAt + "const doc = ".length).forEach((k) => written.add(k));
-  assert.ok(written.has("criteria") && written.has("name"), "nie znaleziono zapisów strony");
-  // pomocnik: updateMask.fieldPaths na dokumencie wyszukiwarki
-  for (const m of py.matchAll(/"updateMask\.fieldPaths", "([\w.]+)"/g)) written.add(m[1].split(".")[0]);
-  for (const k of written) assert.ok(allowed.includes(k), `reguły nie pozwalają na pole ${k}`);
+  const after = (re) => [...app.matchAll(re)].flatMap((m) => topKeys(app, m.index + m[0].length - 1));
+  const spaceWritten = new Set([...after(/saveSpace\(spaceId, \{/g), ...after(/const doc = \{/g)]);
+  const profileWritten = new Set([
+    ...after(/saveProfile\(spaceId, state\.profileId, \{/g),
+    ...after(/createProfile\(spaceId, id, \{/g),
+    ...after(/\n\s+doc: \{/g)
+  ]);
+  // pomocnik zapisuje tylko dokument profilu
+  for (const m of py.matchAll(/"updateMask\.fieldPaths", "([\w.]+)"/g)) profileWritten.add(m[1].split(".")[0]);
+  assert.ok(spaceWritten.has("name"), "nie znaleziono zapisów wyszukiwarki");
+  assert.ok(["name", "criteria", "archived", "lastReview"].every((k) => profileWritten.has(k)), "nie znaleziono zapisów profilu");
+  for (const k of spaceWritten) assert.ok(spaceAllowed.includes(k), `reguły wyszukiwarki nie pozwalają na pole ${k}`);
+  for (const k of profileWritten) assert.ok(profileAllowed.includes(k), `reguły profilu nie pozwalają na pole ${k}`);
+});
+
+test("ścieżki danych są takie same w stronie, regułach i pomocniku", () => {
+  assert.match(store, /"spaces", spaceId, "profiles", profileId, "offers"/);
+  assert.match(rules, /match \/profiles\/\{profileId\}[\s\S]+match \/offers\/\{offerId\}/);
+  assert.match(py, /"\/profiles\/" \+/);
+  assert.match(py, /base\(\) \+ "\/offers"/);
+});
+
+test("instrukcja przeglądu obsługuje profile", () => {
+  assert.ok(guide.includes("agent/firestore.py profiles"));
+  assert.ok(guide.includes("--profile ID"));
+  assert.ok(py.includes('"--profile"'));
 });
 
 test("statusy są takie same w stronie, pomocniku i instrukcji", () => {

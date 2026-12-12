@@ -235,3 +235,23 @@ textarea.input { min-height: 84px; resize: vertical; }
   .toolbar select { width: 100%; }
   .toast { max-width: calc(100% - 32px); text-align: center; }
 }
+
+/* ---------- profile ---------- */
+.profile-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 4px 0 22px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.profile-label { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
+.profile-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 38px; padding: 4px 14px 4px 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); font: 500 14px var(--sans); cursor: pointer; transition: border-color .15s, background .15s; }
+.profile-chip:hover { border-color: var(--sage); }
+.profile-chip .avatar { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--sand-soft); color: var(--text); font: 600 13px var(--serif); }
+.profile-chip.is-active { background: var(--sage); border-color: var(--sage); color: #fff; }
+.profile-chip.is-active .avatar { background: rgba(255,255,255,.22); color: #fff; }
+.profile-chip.add { padding: 4px 14px; border-style: dashed; color: var(--muted); background: transparent; }
+.profile-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; }
+.profile-form .input { flex: 1 1 180px; max-width: 260px; }
+.btn.danger { color: var(--rose); border-color: var(--rose-soft); }
+@media (max-width: 720px) {
+  .profile-bar { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-left: -4px; padding-left: 4px; }
+  .profile-bar::-webkit-scrollbar { display: none; }
+  .profile-chip { flex: 0 0 auto; }
+  .profile-bar:has(.profile-form) { flex-wrap: wrap; }
+  .profile-form .input { max-width: none; }
+}

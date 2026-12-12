@@ -1,7 +1,10 @@
-import { DEMO, createSpace, saveSpace, watchSpace, watchOffers, updateOffer } from "./store.js";
+import {
+  DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer
+} from "./store.js";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, countByStatus,
-  filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId
+  filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
+  activeProfiles, pickProfile, profileNameError, isValidProfileId
 } from "./logic.js";
 
 /* ---------- stałe ---------- */
@@ -48,8 +51,15 @@ function clone(o) { return JSON.parse(JSON.stringify(o)); }
 /* ---------- stan ---------- */
 const params = new URLSearchParams(location.search);
 const spaceId = params.get("s");
+const PROFILE_KEY = "mieszkania-profil-" + spaceId;
+const remembered = () => { try { return localStorage.getItem(PROFILE_KEY); } catch { return null; } };
+const remember = (id) => { try { localStorage.setItem(PROFILE_KEY, id); } catch { /* blokada */ } };
 const state = {
   space: null,
+  profiles: [],     // wszystkie profile (także usunięte)
+  profileId: null,
+  profile: null,    // bieżący profil z kryteriami
+  addingProfile: false,
   offers: [],
   view: "offers",
   status: "nowa",
@@ -58,6 +68,9 @@ const state = {
   dirty: false,
   openOpinion: null
 };
+
+let migrating = false;
+let unsubOffers = () => {};
 
 /* ---------- start ---------- */
 if (!spaceId) renderLanding();
@@ -83,19 +96,60 @@ async function start() {
     if (!state.space) $app.replaceChildren(errorBox("Nie udało się wczytać danych. Sprawdź połączenie i odśwież stronę."));
   }, 10000);
 
+  const fail = (err) => { clearTimeout(timer); console.error(err); $app.replaceChildren(errorBox("Brak dostępu do danych (" + (err.code || "błąd") + ").")); };
+  let profilesStarted = false;
+
   watchSpace(spaceId, (doc) => {
     clearTimeout(timer);
     if (!doc) { $app.replaceChildren(errorBox("Nie ma wyszukiwarki pod tym linkiem. Sprawdź, czy link jest pełny.")); return; }
-    state.space = { ...doc, criteria: mergeDefaults(doc.criteria) };
+    state.space = doc;
     $spaceName.textContent = doc.name || "Szukam mieszkania";
     document.title = doc.name || "Szukam mieszkania";
-    if (state.view !== "criteria" || !state.dirty) render();
-  }, (err) => { clearTimeout(timer); console.error(err); $app.replaceChildren(errorBox("Brak dostępu do danych (" + (err.code || "błąd") + ").")); });
+    if (!profilesStarted) { profilesStarted = true; watchProfiles(spaceId, onProfiles, fail); }
+    else safeRender();
+  }, fail);
+}
 
-  watchOffers(spaceId, (offers) => {
+async function onProfiles(list) {
+  state.profiles = list;
+  if (!activeProfiles(list).length) {
+    // Starsza wyszukiwarka bez profili albo wszystkie usunięte: tworzymy pierwszy profil.
+    if (migrating) return;
+    migrating = true;
+    const id = randomId().slice(0, 12);
+    await createProfile(spaceId, id, {
+      name: "Profil 1", criteria: mergeDefaults(state.space?.criteria), createdAt: new Date().toISOString()
+    }).catch((e) => { console.error(e); $app.replaceChildren(errorBox("Nie udało się utworzyć profilu.")); });
+    migrating = false;
+    return;
+  }
+  const urlP = params.get("p");
+  const id = pickProfile(list, isValidProfileId(urlP) ? urlP : null, state.profileId || remembered());
+  if (id !== state.profileId) switchProfile(id);
+  else { setProfileDoc(); safeRender(); }
+}
+
+function switchProfile(id) {
+  state.profileId = id;
+  remember(id);
+  state.draft = null; state.dirty = false; state.openOpinion = null; state.status = "nowa";
+  state.offers = [];
+  setProfileDoc();
+  unsubOffers();
+  unsubOffers = watchOffers(spaceId, id, (offers) => {
     state.offers = offers;
-    if (state.space && state.view === "offers") render();
+    if (state.view === "offers") render();
   }, (err) => console.error(err));
+  render();
+}
+
+function setProfileDoc() {
+  const p = state.profiles.find((x) => x.id === state.profileId);
+  state.profile = p ? { ...p, criteria: mergeDefaults(p.criteria) } : null;
+}
+
+function safeRender() {
+  if (state.view !== "criteria" || !state.dirty) render();
 }
 
 function errorBox(msg) {
@@ -103,14 +157,60 @@ function errorBox(msg) {
 }
 
 function render() {
-  if (!state.space) return;
+  if (!state.space || !state.profile) return;
   const v = state.view;
   const nodes = [];
   if (DEMO) nodes.push(el("div", { class: "demo-banner" }, "Tryb demo: dane zapisują się tylko w tej przeglądarce. Po wklejeniu konfiguracji Firebase będą wspólne dla wszystkich z linkiem."));
+  nodes.push(profileBar());
   if (v === "offers") nodes.push(renderOffers());
   if (v === "criteria") nodes.push(renderCriteria());
   if (v === "about") nodes.push(renderAbout());
   $app.replaceChildren(...nodes);
+}
+
+/* ---------- profile ---------- */
+function profileBar() {
+  const list = activeProfiles(state.profiles);
+  const chips = list.map((p) => el("button", {
+    type: "button", class: "profile-chip" + (p.id === state.profileId ? " is-active" : ""),
+    "aria-pressed": p.id === state.profileId ? "true" : "false",
+    onclick: () => {
+      if (p.id === state.profileId) return;
+      if (state.dirty && !window.confirm("Masz niezapisane zmiany w kryteriach. Przełączyć profil bez zapisu?")) return;
+      switchProfile(p.id);
+      toast("Profil: " + (p.name || ""));
+    }
+  }, el("span", { class: "avatar", "aria-hidden": "true" }, (p.name || "?").trim().charAt(0).toUpperCase()), p.name || "Bez nazwy"));
+
+  let form = null;
+  if (state.addingProfile) {
+    const name = el("input", { class: "input", placeholder: "Imię lub nazwa profilu", maxlength: "30", "aria-label": "Nazwa nowego profilu" });
+    let mode = state.profile?.criteria.mode || "wynajem";
+    const add = async () => {
+      const err = profileNameError(name.value, state.profiles);
+      if (err) { toast(err); name.focus(); return; }
+      const id = randomId().slice(0, 12);
+      try {
+        await createProfile(spaceId, id, { name: name.value.trim(), criteria: defaultCriteria(mode), createdAt: new Date().toISOString() });
+        state.addingProfile = false;
+        state.view = "criteria";
+        [...$tabs.children].forEach((t) => t.classList.toggle("is-active", t.dataset.view === "criteria"));
+        switchProfile(id);
+        toast("Dodano profil. Ustaw jego kryteria.");
+      } catch (e) { console.error(e); toast("Nie udało się dodać profilu"); }
+    };
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add(); } if (e.key === "Escape") { state.addingProfile = false; render(); } });
+    form = el("div", { class: "profile-form" }, name,
+      segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], mode, (m) => { mode = m; }, "small"),
+      el("button", { class: "btn btn-primary btn-sm", onclick: add }, "Dodaj"),
+      el("button", { class: "btn btn-sm btn-ghost", onclick: () => { state.addingProfile = false; render(); } }, "Anuluj"));
+    setTimeout(() => name.focus(), 0);
+  }
+  return el("div", { class: "profile-bar", role: "group", "aria-label": "Profile" },
+    el("span", { class: "profile-label" }, "Profil"),
+    chips,
+    state.addingProfile ? null : el("button", { type: "button", class: "profile-chip add", onclick: () => { state.addingProfile = true; render(); } }, "+ Dodaj profil"),
+    form);
 }
 
 /* ---------- strona startowa ---------- */
@@ -118,14 +218,21 @@ function renderLanding() {
   $tabs.hidden = true;
   let mode = "wynajem";
   const name = el("input", { class: "input", placeholder: "np. Mieszkanie dla Ani", maxlength: "60" });
+  const person = el("input", { class: "input", placeholder: "np. Ania", maxlength: "30" });
   const seg = segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], mode, (m) => { mode = m; });
   const go = el("button", { class: "btn btn-primary", onclick: async () => {
     go.disabled = true;
     const id = randomId();
     const criteria = defaultCriteria(mode);
-    const doc = { name: name.value.trim() || "Szukam mieszkania", criteria, createdAt: new Date().toISOString() };
+    const now = new Date().toISOString();
+    const doc = { name: name.value.trim() || "Szukam mieszkania", createdAt: now };
+    const profile = {
+      id: randomId().slice(0, 12),
+      doc: { name: person.value.trim() || "Profil 1", criteria, createdAt: now },
+      starterOffers: DEMO ? demoOffers() : []
+    };
     try {
-      await createSpace(id, doc, DEMO ? demoOffers() : []);
+      await createSpace(id, doc, profile);
       location.search = "?s=" + id;
     } catch (e) {
       console.error(e); go.disabled = false; toast("Nie udało się utworzyć. Spróbuj ponownie.");
@@ -138,11 +245,12 @@ function renderLanding() {
       el("p", { class: "lead" }, "Ustaw kryteria raz. Codziennie rano pojawią się tu nowe, dopasowane oferty z OLX i Otodom, a Twoje oceny uczą przegląd, czego unikać."),
       el("div", { class: "card", style: "max-width:460px;margin:0 auto;text-align:left" },
         el("div", { class: "field" }, el("label", {}, "Nazwa"), name),
+        el("div", { class: "field", style: "margin-top:14px" }, el("label", {}, "Pierwszy profil", el("span", { class: "sub" }, " imię, kolejne osoby dodasz później")), person),
         el("div", { class: "field", style: "margin-top:14px" }, el("span", { class: "label" }, "Czego szukasz?"), seg),
         el("div", { style: "margin-top:18px" }, go)
       ),
       el("div", { class: "steps" },
-        stepCard("1", "Kryteria", "Budżet, metraż, dzielnice i to, czego chcesz unikać."),
+        stepCard("1", "Profile i kryteria", "Każda osoba ma swój profil: budżet, metraż, dzielnice i to, czego chce unikać."),
         stepCard("2", "Codzienny przegląd", "Nowe pasujące oferty trafiają do zakładki Oferty."),
         stepCard("3", "Oceny", "Polub albo odrzuć z powodem. Kolejne przeglądy to uwzględniają.")
       )
@@ -155,12 +263,12 @@ function stepCard(n, t, d) {
 
 /* ---------- oferty ---------- */
 function renderOffers() {
-  const c = state.space.criteria;
+  const c = state.profile.criteria;
   const mine = state.offers;
   const counts = countByStatus(mine, c.mode);
   const list = sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode);
 
-  const lastAdded = (state.space.lastReview || "").replace("T", ", ") || mine.map((o) => o.dodano || "").sort().pop();
+  const lastAdded = (state.profile.lastReview || "").replace("T", ", ") || mine.map((o) => o.dodano || "").sort().pop();
 
   const head = el("div", { class: "section-head" },
     el("div", {},
@@ -168,7 +276,7 @@ function renderOffers() {
       el("p", { class: "lead" }, lastAdded ? `Ostatni przegląd: ${lastAdded}` : "Pierwsze oferty pojawią się po najbliższym przeglądzie.")
     ),
     segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], c.mode, async (m) => {
-      await saveSpace(spaceId, { criteria: { ...c, mode: m } });
+      await saveProfile(spaceId, state.profileId, { criteria: { ...c, mode: m } });
       toast(m === "kupno" ? "Przełączono na kupno" : "Przełączono na wynajem");
     }, "small")
   );
@@ -234,12 +342,12 @@ function offerCard(o, c) {
   const stars = el("span", { class: "stars", title: "Ocena" },
     [1, 2, 3, 4, 5].map((n) => el("button", {
       class: (o.ocena || 0) >= n ? "on" : "", "aria-label": `${n} z 5`,
-      onclick: () => updateOffer(spaceId, o.id, { ocena: o.ocena === n ? 0 : n })
+      onclick: () => updateOffer(spaceId, state.profileId, o.id, { ocena: o.ocena === n ? 0 : n })
     }, "★")));
 
   const likeBtn = el("button", {
     class: "btn btn-sm" + (status === "ulubiona" ? " is-on-like" : ""),
-    onclick: () => updateOffer(spaceId, o.id, { status: status === "ulubiona" ? "nowa" : "ulubiona" })
+    onclick: () => updateOffer(spaceId, state.profileId, o.id, { status: status === "ulubiona" ? "nowa" : "ulubiona" })
       .then(() => toast(status === "ulubiona" ? "Usunięto z ulubionych" : "Dodano do ulubionych"))
   }, status === "ulubiona" ? "♥ Ulubione" : "♡ Podoba mi się");
   const noBtn = el("button", {
@@ -247,7 +355,7 @@ function offerCard(o, c) {
     onclick: () => { state.openOpinion = state.openOpinion === o.id ? null : o.id; render(); }
   }, status === "odrzucona" ? "Odrzucone" : "Nie pasuje");
   const restoreBtn = (status === "odrzucona" || status === "nieaktualna")
-    ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => updateOffer(spaceId, o.id, { status: "nowa" }).then(() => toast("Przywrócono")) }, "Przywróć")
+    ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => updateOffer(spaceId, state.profileId, o.id, { status: "nowa" }).then(() => toast("Przywrócono")) }, "Przywróć")
     : null;
   const linkBtn = url ? el("a", { class: "btn btn-sm btn-ghost", href: url, target: "_blank", rel: "noopener noreferrer" }, "Otwórz ogłoszenie ↗") : null;
 
@@ -288,7 +396,7 @@ function opinionBox(o) {
   }));
   const save = el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
     const text = buildRejectOpinion(picked, ta.value);
-    await updateOffer(spaceId, o.id, { status: "odrzucona", opinia: text, odrzuconoDnia: new Date().toISOString().slice(0, 10) });
+    await updateOffer(spaceId, state.profileId, o.id, { status: "odrzucona", opinia: text, odrzuconoDnia: new Date().toISOString().slice(0, 10) });
     state.openOpinion = null; toast("Odrzucono. Kolejne przeglądy wezmą to pod uwagę."); render();
   } }, "Odrzuć ofertę");
   const cancel = el("button", { class: "btn btn-sm btn-ghost", onclick: () => { state.openOpinion = null; render(); } }, "Anuluj");
@@ -299,7 +407,7 @@ function opinionBox(o) {
 
 /* ---------- kryteria ---------- */
 function renderCriteria() {
-  if (!state.draft) state.draft = clone(state.space.criteria);
+  if (!state.draft) state.draft = clone(state.profile.criteria);
   const d = state.draft;
   const markDirty = () => { state.dirty = true; saveBar.hidden = false; };
   const isBuy = d.mode === "kupno";
@@ -434,39 +542,65 @@ function renderCriteria() {
       el("button", { class: "btn btn-sm btn-ghost", style: "color:#fff;border-color:rgba(255,255,255,.3)", onclick: () => { state.draft = null; state.dirty = false; render(); } }, "Cofnij"),
       el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
         try {
-          await saveSpace(spaceId, { criteria: d, criteriaUpdatedAt: new Date().toISOString() });
+          await saveProfile(spaceId, state.profileId, { criteria: d, criteriaUpdatedAt: new Date().toISOString() });
           state.dirty = false; state.draft = null; toast("Zapisano kryteria"); render();
         } catch (e) { console.error(e); toast("Nie udało się zapisać"); }
       } }, "Zapisz")));
 
   return el("div", {},
-    el("div", { class: "section-head" }, el("div", {}, el("h1", {}, "Kryteria"), el("p", { class: "lead" }, "Każdy codzienny przegląd czyta te ustawienia."))),
+    el("div", { class: "section-head" }, el("div", {}, el("h1", {}, "Kryteria: " + (state.profile.name || "")), el("p", { class: "lead" }, "Każdy profil ma własne kryteria. Codzienny przegląd szuka dla każdego profilu osobno."))),
     modeCard, budgetCard, flatCard, distCard, avoidCard, saveBar);
 }
 
 /* ---------- jak to działa ---------- */
 function renderAbout() {
-  const link = location.href.split("#")[0];
+  const base = location.origin + location.pathname + "?s=" + spaceId;
+  const link = base;
   const linkInput = el("input", { class: "input", readonly: true, value: link });
+  const profileLink = base + "&p=" + state.profileId;
+  const profileLinkInput = el("input", { class: "input", readonly: true, value: profileLink });
+  const copy = (value, input) => async () => {
+    try { await navigator.clipboard.writeText(value); toast("Skopiowano link"); }
+    catch { input.select(); toast("Zaznaczono link, skopiuj go ręcznie"); }
+  };
   const nameInput = el("input", { class: "input", value: state.space.name || "", maxlength: "60" });
+  const profName = el("input", { class: "input", value: state.profile.name || "", maxlength: "30" });
+  const others = activeProfiles(state.profiles).filter((p) => p.id !== state.profileId);
   return el("div", {},
     el("div", { class: "section-head" }, el("h1", {}, "Jak to działa")),
     el("div", { class: "card" },
       el("h2", {}, "Codzienny przegląd"),
       el("p", {}, "Raz dziennie przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
+      el("p", {}, "Każda osoba może mieć swój profil z własnymi kryteriami, ofertami i ocenami. Przegląd szuka dla każdego profilu osobno, a profil wybierasz na górze strony."),
       el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Dwa razy w tygodniu przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne.")
     ),
     el("div", { class: "card section" },
       el("h2", {}, "Udostępnianie"),
-      el("p", { class: "hint" }, "Każdy, kto ma ten link, może przeglądać oferty i zmieniać kryteria. Nie publikuj go publicznie."),
-      el("div", { class: "share" }, linkInput,
-        el("button", { class: "btn btn-primary", onclick: async () => {
-          try { await navigator.clipboard.writeText(link); toast("Skopiowano link"); }
-          catch { linkInput.select(); toast("Zaznaczono link, skopiuj go ręcznie"); }
-        } }, "Kopiuj"))
+      el("p", { class: "hint" }, "Każdy, kto ma ten link, widzi wszystkie profile, może przeglądać oferty i zmieniać kryteria. Nie publikuj go publicznie."),
+      el("div", { class: "share" }, linkInput, el("button", { class: "btn btn-primary", onclick: copy(link, linkInput) }, "Kopiuj")),
+      el("p", { class: "hint", style: "margin-top:14px" }, `Link, który od razu otwiera profil „${state.profile.name || ""}”:`),
+      el("div", { class: "share" }, profileLinkInput, el("button", { class: "btn", onclick: copy(profileLink, profileLinkInput) }, "Kopiuj"))
     ),
     el("div", { class: "card section" },
-      el("h2", {}, "Nazwa"),
+      el("h2", {}, "Profil „" + (state.profile.name || "") + "”"),
+      el("p", { class: "hint" }, "Każde urządzenie pamięta ostatnio wybrany profil."),
+      el("div", { class: "share" }, profName,
+        el("button", { class: "btn", onclick: async () => {
+          const n = profName.value.trim();
+          const err = profileNameError(n, others);
+          if (err && !/najwyżej \d+ profili/.test(err)) { toast(err); return; }
+          await saveProfile(spaceId, state.profileId, { name: n }); toast("Zapisano nazwę profilu");
+        } }, "Zmień nazwę")),
+      others.length
+        ? el("button", { class: "btn btn-sm btn-ghost danger", style: "margin-top:14px", onclick: async () => {
+            if (!window.confirm(`Usunąć profil „${state.profile.name}”? Jego kryteria i oferty znikną z aplikacji.`)) return;
+            await saveProfile(spaceId, state.profileId, { archived: true });
+            switchProfile(others[0].id); toast("Usunięto profil");
+          } }, "Usuń ten profil")
+        : el("p", { class: "hint", style: "margin-top:14px" }, "To jedyny profil, więc nie można go usunąć.")
+    ),
+    el("div", { class: "card section" },
+      el("h2", {}, "Nazwa wyszukiwarki"),
       el("div", { class: "share" }, nameInput,
         el("button", { class: "btn", onclick: async () => { await saveSpace(spaceId, { name: nameInput.value.trim() || "Szukam mieszkania" }); toast("Zapisano nazwę"); } }, "Zapisz"))
     )

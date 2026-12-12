@@ -54,3 +54,34 @@ test("oferta z ogromną liczbą pól jest odrzucana", async () => {
   const big = Object.fromEntries(Array.from({ length: 80 }, (_, i) => ["p" + i, i]));
   await assertFails(setDoc(doc(db, "spaces", ID, "offers", "olx-X"), big));
 });
+
+const P = "profil123456";
+const profile = { name: "Ania", criteria: { mode: "wynajem" }, createdAt: "2026-12-12" };
+
+test("profile: utworzenie, lista, zmiana kryteriów i archiwizacja", async () => {
+  await assertSucceeds(setDoc(doc(db, "spaces", ID), space));
+  await assertSucceeds(setDoc(doc(db, "spaces", ID, "profiles", P), profile));
+  await assertSucceeds(getDocs(collection(db, "spaces", ID, "profiles")));
+  await assertSucceeds(setDoc(doc(db, "spaces", ID, "profiles", P), { criteria: { mode: "kupno" }, criteriaUpdatedAt: "x", lastReview: "y" }, { merge: true }));
+  await assertSucceeds(updateDoc(doc(db, "spaces", ID, "profiles", P), { archived: true }));
+  await assertFails(deleteDoc(doc(db, "spaces", ID, "profiles", P)));
+});
+
+test("profile: obce pola, krótki identyfikator i za długa nazwa są odrzucane", async () => {
+  await assertFails(setDoc(doc(db, "spaces", ID, "profiles", "p2profil0001"), { ...profile, admin: true }));
+  await assertFails(setDoc(doc(db, "spaces", ID, "profiles", "krotki"), profile));
+  await assertFails(setDoc(doc(db, "spaces", ID, "profiles", "p3profil0001"), { ...profile, name: "x".repeat(31) }));
+  await assertFails(setDoc(doc(db, "spaces", ID, "profiles", "p4profil0001"), { ...profile, name: 5 }));
+});
+
+test("profile: oferty profilu dodaje się i ocenia, nie da się ich usunąć", async () => {
+  const o = doc(db, "spaces", ID, "profiles", P, "offers", "olx-ID1");
+  await assertSucceeds(setDoc(o, { status: "nowa", cena: 3000 }));
+  await assertSucceeds(getDocs(collection(db, "spaces", ID, "profiles", P, "offers")));
+  await assertSucceeds(updateDoc(o, { status: "ulubiona", ocena: 5 }));
+  await assertFails(deleteDoc(o));
+});
+
+test("profile wyszukiwarki z krótkim identyfikatorem są niedostępne", async () => {
+  await assertFails(getDocs(collection(db, "spaces", "krotki", "profiles")));
+});

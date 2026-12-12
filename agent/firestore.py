@@ -5,9 +5,15 @@ Konfiguracja w zmiennych środowiskowych albo w agent/config.json:
   FIREBASE_PROJECT  identyfikator projektu Firebase
   FIREBASE_API_KEY  klucz webowy (ten sam co w firebase-config.js)
   SPACE_ID          identyfikator wyszukiwarki (część ?s=... z linku)
+  PROFILE_ID        (opcjonalnie) profil; zamiast tego można podać --profile ID przed poleceniem
+
+Wyszukiwarka ma profile (każda osoba swój), a każdy profil ma własne kryteria i oferty.
+Wszystkie polecenia poza "profiles" działają na jednym profilu: --profile ID albo PROFILE_ID.
+Gdy jest tylko jeden profil, można go nie podawać.
 
 Polecenia:
-  space                      wypisuje dokument wyszukiwarki (nazwa, kryteria) jako JSON
+  profiles                   wypisuje aktywne profile: id, nazwa, tryb (wynajem/kupno)
+  space                      wypisuje profil (nazwa, kryteria, ostatni przegląd) jako JSON
   offers                     wypisuje wszystkie oferty jako JSON
   add plik.json              dodaje nowe oferty z listy JSON; istniejących nie nadpisuje
   status ID nieaktualna      zmienia status oferty (nowa, ulubiona, odrzucona, nieaktualna)
@@ -33,7 +39,7 @@ def load_config():
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             cfg = json.load(f)
-    for key in ("FIREBASE_PROJECT", "FIREBASE_API_KEY", "SPACE_ID"):
+    for key in ("FIREBASE_PROJECT", "FIREBASE_API_KEY", "SPACE_ID", "PROFILE_ID"):
         if os.environ.get(key):
             cfg[key] = os.environ[key]
     missing = [k for k in ("FIREBASE_PROJECT", "FIREBASE_API_KEY", "SPACE_ID") if not cfg.get(k)]
@@ -46,9 +52,39 @@ CFG = None
 CTX = ssl.create_default_context(cafile=os.environ.get("SSL_CERT_FILE") or os.environ.get("REQUESTS_CA_BUNDLE") or None)
 
 
-def base():
+def space_url():
     return (f"https://firestore.googleapis.com/v1/projects/{CFG['FIREBASE_PROJECT']}"
             f"/databases/(default)/documents/spaces/{CFG['SPACE_ID']}")
+
+
+def list_profiles():
+    """Aktywne profile w kolejności utworzenia."""
+    out, token = [], None
+    while True:
+        params = [("pageSize", "100")] + ([("pageToken", token)] if token else [])
+        res = call("GET", space_url() + "/profiles", params=params)
+        for d in res.get("documents", []):
+            p = unfields(d)
+            if p.get("archived"):
+                continue
+            p["id"] = d["name"].rsplit("/", 1)[1]
+            out.append(p)
+        token = res.get("nextPageToken")
+        if not token:
+            break
+    return sorted(out, key=lambda p: (str(p.get("createdAt", "")), p["id"]))
+
+
+def base():
+    """Adres dokumentu bieżącego profilu."""
+    pid = CFG.get("PROFILE_ID")
+    if not pid:
+        profiles = list_profiles()
+        if len(profiles) != 1:
+            names = ", ".join(f"{p['id']} ({p.get('name', '')})" for p in profiles) or "brak"
+            sys.exit(f"Podaj profil: --profile ID. Profile: {names}")
+        pid = CFG["PROFILE_ID"] = profiles[0]["id"]
+    return space_url() + "/profiles/" + urllib.parse.quote(pid)
 
 
 def call(method, url, body=None, params=None):
@@ -112,6 +148,12 @@ def unfields(doc):
 
 
 # --- polecenia ---
+def cmd_profiles():
+    out = [{"id": p["id"], "name": p.get("name", ""), "mode": (p.get("criteria") or {}).get("mode", "wynajem"),
+            "lastReview": p.get("lastReview")} for p in list_profiles()]
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
 def cmd_space():
     print(json.dumps(unfields(call("GET", base())), ensure_ascii=False, indent=2))
 
@@ -202,9 +244,17 @@ def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
         print(__doc__)
         return
+    argv = sys.argv[1:]
+    profile = None
+    if argv[:1] == ["--profile"]:
+        if len(argv) < 3:
+            sys.exit("Użycie: --profile ID polecenie ...")
+        profile, argv = argv[1], argv[2:]
     CFG = load_config()
-    cmd, args = sys.argv[1], sys.argv[2:]
-    table = {"space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
+    if profile:
+        CFG["PROFILE_ID"] = profile
+    cmd, args = argv[0], argv[1:]
+    table = {"profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
              "patch": cmd_patch, "avoid": cmd_avoid, "reviewed": cmd_reviewed}
     if cmd not in table:
         sys.exit(__doc__)

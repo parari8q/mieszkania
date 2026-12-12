@@ -146,9 +146,9 @@ test("kryteria: zapis, odczyt po odświeżeniu i cofanie", async () => {
   await page.locator(".chip", { hasText: "Targówek" }).click();
   await page.locator(".chip", { hasText: "Mokotów" }).click();
   await page.getByPlaceholder(/sypialnia przechodnia/).fill("Ciemne meble");
-  await page.getByRole("button", { name: "Dodaj" }).click();
+  await page.getByRole("button", { name: "Dodaj", exact: true }).click();
   await page.getByPlaceholder(/sypialnia przechodnia/).fill("ciemne MEBLE");
-  await page.getByRole("button", { name: "Dodaj" }).click();
+  await page.getByRole("button", { name: "Dodaj", exact: true }).click();
   assert.match(await page.locator("#toast").textContent(), /już jest/);
   assert.ok(await page.locator(".save-bar").isVisible());
   await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
@@ -196,10 +196,11 @@ test("tekst z bazy jest wyświetlany jako tekst, nie jako HTML", async () => {
   await createSpace(page);
   const id = new URL(page.url()).searchParams.get("s");
   await page.evaluate((id) => {
-    const data = JSON.parse(localStorage.getItem("mieszkania-demo"));
-    data.spaces[id].offers["x"] = { id: "x", mode: "wynajem", status: "nowa", dzielnica: '<img src=x onerror="window.__xss=1">',
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const prof = Object.values(data.spaces[id].profiles)[0];
+    prof.offers["x"] = { id: "x", mode: "wynajem", status: "nowa", dzielnica: '<img src=x onerror="window.__xss=1">',
       link: "javascript:window.__xss=1", cena: 1, dodano: "2099-01-01" };
-    localStorage.setItem("mieszkania-demo", JSON.stringify(data));
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
   }, id);
   await page.reload(); await page.locator(".offer").first().waitFor();
   assert.equal(await page.evaluate(() => window.__xss), undefined);
@@ -229,5 +230,135 @@ test("zakładka Jak to działa: zmiana nazwy", async () => {
   await page.locator(".card", { hasText: "Nazwa" }).getByRole("button", { name: "Zapisz" }).click();
   await page.waitForFunction(() => document.querySelector("#spaceName").textContent === "Nowa nazwa");
   assert.match(await page.locator(".share input").first().inputValue(), /\?s=/);
+  await page.context().close();
+});
+
+/* ---------- profile ---------- */
+const profileChip = (page, name) => page.locator(".profile-chip", { hasText: name });
+async function addProfile(page, name, mode) {
+  await page.locator(".profile-chip.add").click();
+  await page.getByLabel("Nazwa nowego profilu").fill(name);
+  if (mode) await page.locator(".profile-form .segmented button", { hasText: mode }).click();
+  await page.locator(".profile-form").getByRole("button", { name: "Dodaj" }).click();
+  await page.waitForFunction((n) => document.querySelector(".profile-chip.is-active")?.textContent.includes(n), name);
+}
+
+test("pierwszy profil ma imię z formularza startowego", async () => {
+  const page = await newPage();
+  await page.goto(base);
+  await page.getByPlaceholder("np. Mieszkanie dla Ani").fill("Wspólne");
+  await page.getByPlaceholder("np. Ania").fill("Ania");
+  await page.getByRole("button", { name: "Utwórz wyszukiwarkę" }).click();
+  await page.locator(".offer").first().waitFor();
+  assert.match(await page.locator(".profile-chip.is-active").textContent(), /Ania/);
+  assert.equal(await page.locator(".profile-chip:not(.add)").count(), 1);
+  await page.context().close();
+});
+
+test("nowy profil ma własne kryteria i własne oferty", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await addProfile(page, "Kuba", "Kupno");
+  // po dodaniu od razu kryteria nowego profilu
+  await page.getByRole("heading", { name: "Kryteria: Kuba" }).waitFor();
+  assert.ok(await page.getByText("Maksymalna cena").isVisible(), "Kuba szuka do kupna");
+  await page.locator(".card", { hasText: "Budżet" }).locator("input").first().fill("650000");
+  await page.locator(".chip", { hasText: "Wola" }).click();
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  await page.locator('.tab[data-view="offers"]').click();
+  assert.equal(await offers(page).count(), 0, "nowy profil nie ma ofert innego profilu");
+  // pierwszy profil bez zmian
+  await profileChip(page, "Profil 1").click();
+  assert.equal(await offers(page).count(), 3);
+  await page.locator('.tab[data-view="criteria"]').click();
+  assert.ok(await page.getByText("Budżet miesięczny").isVisible(), "Profil 1 nadal szuka wynajmu");
+  assert.doesNotMatch(await page.locator(".chip", { hasText: "Wola" }).getAttribute("class"), /want/);
+  // i wracamy do Kuby: zapisane kryteria są na miejscu
+  await profileChip(page, "Kuba").click();
+  assert.equal(await page.locator(".card", { hasText: "Budżet" }).locator("input").first().inputValue(), "650000");
+  assert.match(await page.locator(".chip", { hasText: "Wola" }).getAttribute("class"), /want/);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("oceny jednego profilu nie zmieniają ofert drugiego", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await addProfile(page, "Kuba");
+  // Kuba nie ma ofert; wracamy do Profil 1 i lubimy ofertę
+  await page.locator('.tab[data-view="offers"]').click();
+  await profileChip(page, "Profil 1").click();
+  await offers(page).first().getByRole("button", { name: /Podoba mi się/ }).click();
+  assert.match(await statusTab(page, "Ulubione").textContent(), /\(1\)/);
+  await profileChip(page, "Kuba").click();
+  assert.doesNotMatch(await statusTab(page, "Ulubione").textContent(), /\(/);
+  await page.context().close();
+});
+
+test("urządzenie pamięta wybrany profil, a link z &p= otwiera konkretny profil", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await addProfile(page, "Kuba");
+  await page.reload();
+  await page.locator(".profile-chip.is-active").waitFor();
+  assert.match(await page.locator(".profile-chip.is-active").textContent(), /Kuba/, "po odświeżeniu ten sam profil");
+  // link do Profilu 1 z zakładki Jak to działa
+  await profileChip(page, "Profil 1").click();
+  await page.locator('.tab[data-view="about"]').click();
+  const profileLink = await page.locator(".share input").nth(1).inputValue();
+  assert.match(profileLink, /\?s=[a-z0-9]+&p=[a-z0-9]+$/);
+  await profileChip(page, "Kuba").click();
+  // nowe urządzenie (osobna przeglądarka z tym samym localStorage demo) otwiera link do Profilu 1
+  await page.goto(profileLink);
+  await page.locator(".profile-chip.is-active").waitFor();
+  assert.match(await page.locator(".profile-chip.is-active").textContent(), /Profil 1/);
+  await page.context().close();
+});
+
+test("nazwa profilu: walidacja, zmiana nazwy i usuwanie", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await page.locator(".profile-chip.add").click();
+  await page.getByLabel("Nazwa nowego profilu").fill("profil 1");
+  await page.locator(".profile-form").getByRole("button", { name: "Dodaj" }).click();
+  assert.match(await page.locator("#toast").textContent(), /już jest/);
+  await page.getByLabel("Nazwa nowego profilu").fill("Kuba");
+  await page.locator(".profile-form").getByRole("button", { name: "Dodaj" }).click();
+  await page.waitForFunction(() => document.querySelector(".profile-chip.is-active")?.textContent.includes("Kuba"));
+  await page.locator('.tab[data-view="about"]').click();
+  const card = page.locator(".card", { has: page.getByRole("heading", { name: "Profil „Kuba”" }) });
+  await card.locator("input").fill("Jakub");
+  await card.getByRole("button", { name: "Zmień nazwę" }).click();
+  await page.waitForFunction(() => document.querySelector(".profile-chip.is-active")?.textContent.includes("Jakub"));
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("heading", { name: "Profil „Jakub”" }).waitFor();
+  await page.getByRole("button", { name: "Usuń ten profil" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".profile-chip:not(.add)").length === 1);
+  assert.match(await page.locator(".profile-chip.is-active").textContent(), /Profil 1/);
+  // ostatniego profilu nie da się usunąć
+  assert.equal(await page.getByRole("button", { name: "Usuń ten profil" }).count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("przełączenie profilu z niezapisanymi kryteriami pyta o zgodę", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await addProfile(page, "Kuba");
+  await page.locator(".chip", { hasText: "Ursus" }).click();
+  page.once("dialog", (d) => d.dismiss());
+  await profileChip(page, "Profil 1").click();
+  assert.match(await page.locator(".profile-chip.is-active").textContent(), /Kuba/, "anulowanie zostawia profil");
+  assert.ok(await page.locator(".save-bar").isVisible());
+  await page.context().close();
+});
+
+test("telefon: pasek profili nie rozpycha strony", async () => {
+  const page = await newPage({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+  await createSpace(page);
+  for (const n of ["Kuba", "Zosia", "Babcia Halina"]) await addProfile(page, n);
+  await page.locator('.tab[data-view="offers"]').click();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  assert.ok(overflow <= 0, `strona wystaje o ${overflow}px`);
   await page.context().close();
 });
