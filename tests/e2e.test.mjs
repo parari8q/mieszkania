@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".webmanifest": "application/manifest+json", ".png": "image/png" };
 
 let server, base, browser;
 
@@ -517,6 +517,63 @@ test("warianty: drugi wariant zapisuje się i oznacza oferty, które dzięki nie
   await page.getByRole("button", { name: "usuń wariant" }).click();
   await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
   assert.equal(await page.locator(".variant-row").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("ustawienia: ciemny motyw i większy tekst zostają po odświeżeniu", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const html = page.locator("html");
+  assert.equal(await html.getAttribute("data-theme"), "light");
+  await page.getByRole("button", { name: "Ustawienia" }).click();
+  assert.match(await page.locator("h1").textContent(), /Ustawienia/);
+  await page.getByRole("button", { name: "Ciemny" }).click();
+  await page.getByRole("button", { name: "Większy" }).click();
+  assert.equal(await html.getAttribute("data-theme"), "dark");
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#1E2320");
+  await page.reload(); await page.locator(".offer").first().waitFor();
+  assert.equal(await html.getAttribute("data-theme"), "dark");
+  assert.equal(await html.getAttribute("data-text"), "large");
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  assert.equal(bg, "rgb(30, 35, 32)");
+  await page.getByRole("button", { name: "Ustawienia" }).click();
+  await page.getByRole("button", { name: "Jasny" }).click();
+  assert.equal(await html.getAttribute("data-theme"), "light");
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("motyw systemowy idzie za ustawieniem telefonu", async () => {
+  const page = await newPage({ colorScheme: "dark" });
+  await createSpace(page);
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await page.context().close();
+});
+
+test("instalacja: manifest z ikonami, service worker i powrót do ostatniej wyszukiwarki", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const search = new URL(page.url()).search;
+  const manifest = await page.evaluate(async () => {
+    const href = document.querySelector('link[rel="manifest"]').href;
+    const m = await (await fetch(href)).json();
+    const icons = await Promise.all(m.icons.map(async (i) => (await fetch(new URL(i.src, href))).headers.get("content-type")));
+    return { ...m, iconTypes: icons };
+  });
+  assert.equal(manifest.display, "standalone");
+  assert.ok(manifest.icons.some((i) => i.sizes === "192x192") && manifest.icons.some((i) => i.sizes === "512x512"));
+  assert.ok(manifest.icons.some((i) => i.purpose === "maskable"));
+  assert.deepEqual([...new Set(manifest.iconTypes)], ["image/png"]);
+  const sw = await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL || "");
+  assert.match(sw, /sw\.js$/);
+  // start z ikony: adres z manifestu bez ?s= wraca do ostatniej wyszukiwarki
+  await page.goto(new URL(manifest.start_url, base).href);
+  await page.waitForURL((u) => u.search === search);
+  await page.locator(".offer").first().waitFor();
+  // zwykłe wejście na stronę główną nadal pokazuje tworzenie nowej wyszukiwarki
+  await page.goto(base);
+  await page.getByPlaceholder("np. Mieszkanie dla Ani").waitFor();
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });

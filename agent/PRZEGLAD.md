@@ -25,7 +25,7 @@ Wyszukiwarka ma profile (każda osoba swój), a każdy profil ma własne kryteri
 ## 2. Nauka z opinii
 Przejrzyj oferty ze statusem `odrzucona` i ich `opinia`. Jeśli ta sama cecha powtarza się w co najmniej dwóch opiniach albo opinia mówi wprost "nigdy X", a nie ma jej w `avoid`, dopisz ją: `python3 agent/firestore.py avoid "opis cechy"`. Opisuj cechę tak, jak wynika z opinii, bez uogólniania. Zdjęć nie widzisz: cechy widoczne tylko na zdjęciach wyłapuj po sygnałach w opisie (np. "do odświeżenia", "w stylu PRL").
 
-## 3. Dostępność (w poniedziałek i czwartek, raz dziennie na profil)
+## 3. Dostępność (codziennie, raz dziennie na profil)
 Rób to tylko przy pierwszym przeglądzie profilu danego dnia (gdy `lastReview` z kroku 1 jest z wcześniejszego dnia). Dla ofert ze statusem `nowa` albo `ulubiona` otwórz `link` (WebFetch; jeśli odmówi, WebSearch po ID ogłoszenia). Niedostępne (nieaktywne, usunięte, przekierowanie na listę, 404/410) → `python3 agent/firestore.py status ID nieaktualna`. Gdy nie da się ustalić, zostaw i wymień w podsumowaniu. Przy okazji uzupełnij brakującą `dataOgloszenia` przez `patch`.
 
 ## 4. Wyszukiwanie

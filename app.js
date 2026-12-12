@@ -78,7 +78,12 @@ let migrating = false;
 let unsubOffers = () => {};
 
 /* ---------- start ---------- */
-if (!spaceId) renderLanding();
+// Ostatnio otwierana wyszukiwarka: aplikacja z ekranu głównego startuje od adresu bez ?s=, więc wraca do niej.
+const LAST_SPACE_KEY = "mieszkania-ostatnia";
+if (spaceId && isValidSpaceId(spaceId)) { try { localStorage.setItem(LAST_SPACE_KEY, location.search); } catch { /* blokada */ } }
+const lastSpace = () => { try { return localStorage.getItem(LAST_SPACE_KEY); } catch { return null; } };
+if (!spaceId && params.has("app") && lastSpace()) location.replace("./" + lastSpace());
+else if (!spaceId) renderLanding();
 else if (!isValidSpaceId(spaceId)) { $app.replaceChildren(errorBox("Ten link jest niepełny albo uszkodzony.")); }
 else start();
 
@@ -166,11 +171,52 @@ function render() {
   const v = state.view;
   const nodes = [];
   if (DEMO) nodes.push(el("div", { class: "demo-banner" }, "Tryb demo: dane zapisują się tylko w tej przeglądarce. Po wklejeniu konfiguracji Firebase będą wspólne dla wszystkich z linkiem."));
-  nodes.push(profileBar());
+  if (v !== "settings") nodes.push(profileBar());
+  if (v === "settings") nodes.push(renderSettings());
   if (v === "offers") nodes.push(renderOffers());
   if (v === "criteria") nodes.push(renderCriteria());
   if (v === "about") nodes.push(renderAbout());
   $app.replaceChildren(...nodes);
+}
+
+/* ---------- ustawienia (tego urządzenia) ---------- */
+function renderSettings() {
+  const S = window.mieszkaniaSettings;
+  if (!S) return el("div", { class: "card" }, el("p", {}, "Ustawienia nie są dostępne w tej przeglądarce."));
+  const cur = S.load();
+  const row = (title, sub, control) => el("div", { class: "toggle-row" },
+    el("div", {}, el("div", { class: "t-title" }, title), sub ? el("div", { class: "t-sub" }, sub) : null), control);
+
+  const theme = segmented([["system", "Jak w telefonie"], ["light", "Jasny"], ["dark", "Ciemny"]], cur.theme, (t) => S.save({ theme: t }), "small");
+  const text = segmented([["normal", "Zwykły"], ["large", "Większy"]], cur.text, (t) => S.save({ text: t }), "small");
+
+  const installBox = el("div", {});
+  const drawInstall = () => {
+    let content;
+    if (S.installed()) content = el("p", { class: "hint", style: "margin:0" }, "Aplikacja jest zainstalowana na tym urządzeniu.");
+    else if (S.canInstall()) content = el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
+      if (await S.install()) toast("Zainstalowano. Ikona jest na ekranie głównym.");
+      drawInstall();
+    } }, "Zainstaluj aplikację");
+    else content = el("p", { class: "hint", style: "margin:0" },
+      /iPhone|iPad/.test(navigator.userAgent)
+        ? "W Safari: przycisk Udostępnij, potem „Do ekranu początkowego”."
+        : "W Chrome: menu ⋮, potem „Zainstaluj aplikację” albo „Dodaj do ekranu głównego”.");
+    installBox.replaceChildren(content);
+    window.addEventListener("mieszkania-install", drawInstall, { once: true });
+  };
+  drawInstall();
+
+  return el("div", { class: "settings" },
+    el("div", { class: "section-head" }, el("h1", {}, "Ustawienia"), el("span", { class: "hint" }, "Dotyczą tylko tego urządzenia")),
+    el("div", { class: "card section" },
+      el("div", { class: "section-head" }, el("h2", {}, "Wygląd")),
+      row("Motyw", "ciemny jest wygodniejszy wieczorem", theme),
+      row("Wielkość tekstu", null, text)),
+    el("div", { class: "card section" },
+      el("div", { class: "section-head" }, el("h2", {}, "Aplikacja na telefonie")),
+      el("p", { class: "hint", style: "margin:0 0 12px" }, "Po instalacji wyszukiwarka ma własną ikonę na ekranie głównym, otwiera się na pełnym ekranie i od razu na tej wyszukiwarce."),
+      installBox));
 }
 
 /* ---------- profile ---------- */
@@ -736,7 +782,7 @@ function renderAbout() {
       el("h2", {}, "Codzienny przegląd"),
       el("p", {}, "W wybrane dni o wybranej godzinie (zakładka Kryteria, Harmonogram) albo po kliknięciu „Wyszukaj teraz” przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
       el("p", {}, "Każda osoba może mieć swój profil z własnymi kryteriami, ofertami i ocenami. Przegląd szuka dla każdego profilu osobno, a profil wybierasz na górze strony."),
-      el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Dwa razy w tygodniu przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne.")
+      el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Przy pierwszym wyszukiwaniu każdego dnia przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne, a nieaktualne przenosi do zakładki Nieaktualne.")
     ),
     el("div", { class: "card section" },
       el("h2", {}, "Udostępnianie"),
