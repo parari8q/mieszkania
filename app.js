@@ -4,7 +4,7 @@ import {
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
-  activeProfiles, pickProfile, profileNameError, isValidProfileId,
+  activeProfiles, pickProfile, profileNameError, isValidProfileId, parseSpaceLink,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings, matchedVariant, MAX_VARIANTS
 } from "./logic.js";
@@ -180,6 +180,8 @@ function render() {
 }
 
 /* ---------- ustawienia (tego urządzenia) ---------- */
+const shareLink = () => location.origin + location.pathname + "?s=" + spaceId;
+
 function renderSettings() {
   const S = window.mieszkaniaSettings;
   if (!S) return el("div", { class: "card" }, el("p", {}, "Ustawienia nie są dostępne w tej przeglądarce."));
@@ -213,6 +215,14 @@ function renderSettings() {
       el("div", { class: "section-head" }, el("h2", {}, "Wygląd")),
       row("Motyw", "ciemny jest wygodniejszy wieczorem", theme),
       row("Wielkość tekstu", null, text)),
+    el("div", { class: "card section" },
+      el("div", { class: "section-head" }, el("h2", {}, "Na innym urządzeniu")),
+      el("p", { class: "hint", style: "margin:0 0 12px" }, "Profile, kryteria i oferty są wspólne dla wszystkich urządzeń z tym linkiem. Otwórz go raz na komputerze albo drugim telefonie (albo wklej na stronie startowej aplikacji), a urządzenie go zapamięta."),
+      el("div", { class: "add-tag" },
+        el("input", { class: "input", readonly: true, value: shareLink(), "aria-label": "Link do wyszukiwarki", onfocus: (e) => e.target.select() }),
+        el("button", { class: "btn", onclick: async () => {
+          try { await navigator.clipboard.writeText(shareLink()); toast("Skopiowano link"); } catch { toast("Zaznacz link i skopiuj go ręcznie"); }
+        } }, "Kopiuj"))),
     el("div", { class: "card section" },
       el("div", { class: "section-head" }, el("h2", {}, "Aplikacja na telefonie")),
       el("p", { class: "hint", style: "margin:0 0 12px" }, "Po instalacji wyszukiwarka ma własną ikonę na ekranie głównym, otwiera się na pełnym ekranie i od razu na tej wyszukiwarce."),
@@ -290,10 +300,27 @@ function renderLanding() {
     }
   } }, "Utwórz wyszukiwarkę");
 
+  // Wyszukiwarka założona gdzie indziej: aplikacja z ikony startuje bez linku, więc trzeba go raz wkleić.
+  const linkInput = el("input", { class: "input", placeholder: "Wklej link z ?s=…", "aria-label": "Link do wyszukiwarki" });
+  const openLink = () => {
+    const q = parseSpaceLink(linkInput.value);
+    if (!q) { toast("To nie wygląda na link do wyszukiwarki"); return; }
+    location.href = "./" + q;
+  };
+  linkInput.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); openLink(); } });
+  const last = lastSpace();
+  const existing = el("div", { class: "card existing", style: "max-width:460px;margin:0 auto 16px;text-align:left" },
+    el("h3", { style: "margin:0 0 4px" }, "Masz już wyszukiwarkę?"),
+    el("p", { class: "hint", style: "margin:0 0 10px" }, "Wklej jej link (np. z telefonu albo od osoby, która ją założyła). To urządzenie zapamięta go na stałe."),
+    el("div", { class: "add-tag" }, linkInput, el("button", { class: "btn", onclick: openLink }, "Otwórz")),
+    last ? el("a", { class: "btn btn-sm btn-ghost", style: "margin-top:10px", href: "./" + last }, "Wróć do ostatnio otwartej") : null);
+
   $app.replaceChildren(
     el("section", { class: "hero" },
       el("h1", {}, "Spokojne szukanie mieszkania"),
       el("p", { class: "lead" }, "Ustaw kryteria raz. Codziennie rano pojawią się tu nowe, dopasowane oferty z OLX i Otodom, a Twoje oceny uczą przegląd, czego unikać."),
+      existing,
+      el("p", { class: "hint", style: "margin:0 0 10px" }, "albo załóż nową:"),
       el("div", { class: "card", style: "max-width:460px;margin:0 auto;text-align:left" },
         el("div", { class: "field" }, el("label", {}, "Nazwa"), name),
         el("div", { class: "field", style: "margin-top:14px" }, el("label", {}, "Pierwszy profil", el("span", { class: "sub" }, " imię, kolejne osoby dodasz później")), person),

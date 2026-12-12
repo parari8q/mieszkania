@@ -353,3 +353,18 @@ export function matchedVariant(o, c) {
   if (rooms >= num(c.roomsMin) && (!baseMax || cost <= baseMax)) return null;
   return variants.find((v) => rooms >= v.roomsMin && cost <= v.max) || null;
 }
+
+/**
+ * Z wklejonego linku (albo samego identyfikatora) robi część adresu "?s=...[&p=...]" albo null.
+ * Pozwala otworzyć istniejącą wyszukiwarkę w zainstalowanej aplikacji, która startuje bez linku.
+ */
+export function parseSpaceLink(text) {
+  const t = String(text || "").trim();
+  if (!t) return null;
+  if (isValidSpaceId(t)) return "?s=" + t;
+  let q;
+  try { q = new URL(t, "https://x.invalid/").searchParams; } catch { return null; }
+  const s = q.get("s"), p = q.get("p");
+  if (!isValidSpaceId(s)) return null;
+  return "?s=" + s + (isValidProfileId(p) ? "&p=" + p : "");
+}

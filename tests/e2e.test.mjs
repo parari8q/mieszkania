@@ -577,3 +577,30 @@ test("instalacja: manifest z ikonami, service worker i powrót do ostatniej wysz
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
+
+test("inne urządzenie: link z Ustawień otwiera te same profile, a strona startowa przyjmuje wklejony link", async () => {
+  const page = await newPage();
+  await createSpace(page, "Wspólna");
+  await page.getByRole("button", { name: "Ustawienia" }).click();
+  const link = await page.getByLabel("Link do wyszukiwarki").inputValue();
+  assert.equal(link, page.url().split("&")[0]);
+  // drugie urządzenie: osobna przeglądarka bez danych, start z ikony bez linku
+  const other = await newPage();
+  await other.goto(base + "?app=1");
+  await other.getByText("Masz już wyszukiwarkę?").waitFor();
+  await other.getByLabel("Link do wyszukiwarki").fill("zły tekst");
+  await other.getByRole("button", { name: "Otwórz", exact: true }).click();
+  assert.match(await other.locator("#toast").textContent(), /nie wygląda na link/);
+  assert.equal(await other.getByText("Wróć do ostatnio otwartej").count(), 0);
+  await other.getByLabel("Link do wyszukiwarki").fill(link);
+  await other.getByRole("button", { name: "Otwórz", exact: true }).click();
+  await other.waitForURL(/\?s=/);
+  assert.equal(new URL(other.url()).searchParams.get("s"), new URL(link).searchParams.get("s"));
+  // od teraz ikona otwiera ją od razu
+  await other.goto(base + "?app=1");
+  await other.waitForURL(/\?s=/);
+  await other.goto(base);
+  await other.getByText("Wróć do ostatnio otwartej").waitFor();
+  assert.deepEqual([...page.errors, ...other.errors], []);
+  await page.context().close(); await other.context().close();
+});
