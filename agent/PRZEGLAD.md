@@ -30,7 +30,7 @@ Rób to tylko przy pierwszym przeglądzie profilu danego dnia (gdy `lastReview` 
 ## 4. Wyszukiwanie
 Narzędzie WebFetch w zaplanowanym zadaniu otwiera pewnie tylko adresy, które pojawiły się w rozmowie (w treści zadania albo w wynikach WebFetch/WebSearch). Dlatego **zacznij od adresów wyników wpisanych w treść zadania** (Otodom i OLX, wynajem i kupno, po dwie strony, najnowsze najpierw); filtruj według kryteriów profilu sam. Adresy z `python3 agent/firestore.py --profile ID urls` (dokładnie z kryteriami profilu) próbuj tylko dodatkowo; jeśli WebFetch ich nie otworzy, nie szukaj obejścia. Otwierając listę, w prompcie poproś o ogłoszenia z tytułem, ceną, czynszem, metrażem, pokojami, dzielnicą, pełnym adresem ogłoszenia i datą dodania.
 
-**Inne portale** (Domiporta, Adresowo, Gratka, Nieruchomosci-online) przeszukuj przez WebSearch, np. `site:domiporta.pl mieszkanie 3 pokoje Warszawa sprzedaż`, `site:adresowo.pl mieszkanie Warszawa wynajem 2 pokoje`, `site:gratka.pl mieszkanie Warszawa wynajem`, i otwieraj ogłoszenia z wyników. Wyniki wyszukiwarki nie są posortowane po dacie, więc sprawdzaj datę dodania albo aktualność w samym ogłoszeniu; ogłoszenia starsze niż ok. 2 tygodnie pomijaj. Id oferty: `domiporta-NUMER`, `adresowo-KOD`, `gratka-NUMER`, `nol-NUMER` (z adresu). Morizon blokuje pobieranie, pomiń go.
+**Inne portale.** Adresy list wpisane w treść zadania: Adresowo (wynajem i kupno, dużo ofert bez pośredników, lista bez dat, więc datę lub aktualność sprawdzaj w ogłoszeniu), Sprzedajemy.pl (wynajem i kupno, daty „Dzisiaj …” na liście, domyślnie „Polecane”) i TabelaOfert (tylko kupno; linki `/oferta/` to pojedyncze mieszkania, `/inwestycja/` to całe inwestycje deweloperskie, z których dodawaj tylko konkretne mieszkanie z ceną). Domiporta, Gratka i Nieruchomosci-online przeszukuj przez WebSearch, np. `site:domiporta.pl mieszkanie 3 pokoje Warszawa sprzedaż`, i otwieraj ogłoszenia z wyników. Ogłoszenia starsze niż ok. 2 tygodnie pomijaj. Id oferty: `adresowo-KOD` (końcówka adresu), `sprzedajemy-nrNUMER`, `tabelaofert-NUMER`, `domiporta-NUMER`, `gratka-NUMER`, `nol-NUMER`. Morizon blokuje pobieranie, pomiń go. Ta sama oferta często jest na kilku portalach: porównuj ulicę, metraż, cenę i piętro.
 
 Gdy wynik jest wadliwy, nie poddawaj się po pierwszej próbie:
 - **stara kopia** (daty sprzed kilku dni, notatka o `retrieved_at` sprzed kilku godzin) albo **lista nieposortowana od najnowszych**: dopisz do adresu `&r=` z dowolnymi 4 cyframi (np. aktualna minuta i sekunda) i pobierz ponownie; maksymalnie 2 powtórki na adres;
@@ -54,7 +54,7 @@ Maksymalnie `perDay` ofert dziennie na profil, najlepsze najpierw. Zapisz je do 
 |---|---|
 | `id` | `otodom-ID4Endf`, `olx-ID1dzM39`, `domiporta-156514117`, `adresowo-z9r5t4` (z adresu ogłoszenia) |
 | `mode` | `wynajem` / `kupno` (z kryteriów) |
-| `serwis` | `Otodom`, `OLX`, `Domiporta`, `Adresowo`, `Gratka`, `Nieruchomosci-online` |
+| `serwis` | `Otodom`, `OLX`, `Adresowo`, `Sprzedajemy`, `TabelaOfert`, `Domiporta`, `Gratka`, `Nieruchomosci-online` |
 | `link` | adres bez parametrów śledzących (bez części po `?`) |
 | `dzielnica`, `ulica` | np. `Mokotów`, `ul. Batorego (Stary Mokotów)` |
 | `metraz`, `pokoje`, `pietro` | liczby (`pietro`: 0 = parter) |
