@@ -20,28 +20,34 @@ export function defaultCriteria(mode = "wynajem") {
     avoidGroundFloor: false,
     nearMetro: false,
     parking: false,
-    rent: { maxTotal: 3600, exceptionMax: 3900, moveIn: "2027-01-01", furnished: true, pets: false, minMonths: 12, variants: [] },
-    buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true, developer: true, variants: [] },
+    rent: { maxTotal: 3600, exceptionMax: 3900, moveIn: "2027-01-01", furnished: true, pets: false, minMonths: 12 },
+    buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true, developer: true },
     avoid: [],
     notes: "",
     perDay: 10,
-    schedule: defaultSchedule()
+    schedule: defaultSchedule(),
+    strategyName: MAIN_STRATEGY_NAME,
+    strategies: []
   };
 }
 
 /** Uzupełnia zapisane kryteria o brakujące pola z domyślnych (np. po dodaniu nowych opcji). */
 export function mergeDefaults(c) {
   const d = defaultCriteria(c?.mode);
-  return {
+  const out = {
     ...d,
     ...(c || {}),
     mode: d.mode,
     districts: { ...(c?.districts || {}) },
     avoid: Array.isArray(c?.avoid) ? c.avoid : [],
-    rent: { ...d.rent, ...(c?.rent || {}), variants: normalizeVariants(c?.rent?.variants) },
-    buy: { ...d.buy, ...(c?.buy || {}), variants: normalizeVariants(c?.buy?.variants) },
+    rent: { ...d.rent, ...(c?.rent || {}) },
+    buy: { ...d.buy, ...(c?.buy || {}) },
     schedule: normalizeSchedule(c?.schedule)
   };
+  delete out.rent.variants; delete out.buy.variants;
+  out.strategyName = cleanName(c?.strategyName) || MAIN_STRATEGY_NAME;
+  out.strategies = normalizeStrategies(c, out);
+  return out;
 }
 
 /** Pełne dni od daty RRRR-MM-DD do `now`; null, gdy brak lub zła data. */
@@ -329,29 +335,80 @@ export function searchState(profile, now = new Date()) {
 /** Czy profil był już kiedykolwiek przeszukany. */
 export const everReviewed = (profile) => Boolean(profile?.lastReviewAt || profile?.lastReview);
 
-/* ---------- dodatkowe warianty wyszukiwania ---------- */
-// Poza głównymi kryteriami (roomsMin + budżet) profil może mieć do 3 wariantów,
-// np. "2 pokoje do 3600 zł" i dodatkowo "3 pokoje do 4500 zł". Reszta kryteriów jest wspólna.
-export const MAX_VARIANTS = 3;
+/* ---------- strategie ---------- */
+// Profil może mieć kilka nazwanych strategii, np. "2 pokoje blisko pracy" i "Większe za więcej".
+// Każda ma pełne kryteria mieszkania (budżet, pokoje, metraż, dzielnice, balkon, winda...).
+// Wspólne dla profilu zostają: tryb (wynajem/kupno), harmonogram, lista Czego unikać, uwagi i limit ofert dziennie.
+// Główna strategia to pola kryteriów najwyższego poziomu (id "main"), dodatkowe są w criteria.strategies.
+export const MAIN_STRATEGY = "main";
+export const MAIN_STRATEGY_NAME = "Główna";
+export const MAX_STRATEGIES = 4; // dodatkowe, poza główną
+export const STRATEGY_KEYS = ["roomsMin", "areaMin", "districts", "balcony", "elevator", "avoidGroundFloor", "nearMetro", "parking", "rent", "buy"];
 
+function cleanName(n) { return String(n || "").trim().slice(0, 30); }
+
+/** Pola strategii skopiowane z kryteriów (głębokie kopie, żeby edycja jednej nie zmieniała drugiej). */
+export function strategyFields(c) {
+  const out = {};
+  for (const k of STRATEGY_KEYS) out[k] = c[k] && typeof c[k] === "object" ? JSON.parse(JSON.stringify(c[k])) : c[k];
+  return out;
+}
+
+/** Dodatkowe strategie: uzupełnione o brakujące pola z głównych kryteriów; stare warianty {roomsMin, max} zamienione na strategie. */
+export function normalizeStrategies(raw, main) {
+  const list = Array.isArray(raw?.strategies) ? raw.strategies : [];
+  const out = [];
+  const seen = new Set([MAIN_STRATEGY]);
+  for (const st of list) {
+    if (!st || typeof st !== "object") continue;
+    let id = /^[a-z0-9]{4,20}$/.test(st.id) ? st.id : null;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const base = strategyFields(main);
+    const s = { ...base, ...strategyFields({ ...base, ...st }), id, name: cleanName(st.name) || `Strategia ${out.length + 2}` };
+    s.rent = { ...main.rent, ...(st.rent || {}) }; delete s.rent.variants;
+    s.buy = { ...main.buy, ...(st.buy || {}) }; delete s.buy.variants;
+    s.districts = { ...(st.districts || {}) };
+    out.push(s);
+  }
+  // przeniesienie starych wariantów (pokoje od N do kwoty X) na strategie
+  for (const [key, maxKey] of [["rent", "maxTotal"], ["buy", "maxPrice"]]) {
+    for (const v of normalizeVariants(raw?.[key]?.variants)) {
+      const id = `w${key[0]}${v.roomsMin}${v.max}`.slice(0, 20);
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const s = { ...strategyFields(main), id, name: `Od ${v.roomsMin} pok. do ${v.max} zł`, roomsMin: v.roomsMin };
+      s[key] = { ...s[key], [maxKey]: v.max, exceptionMax: v.max };
+      out.push(s);
+    }
+  }
+  return out.slice(0, MAX_STRATEGIES);
+}
+
+/** Wszystkie strategie profilu (główna pierwsza): [{id, name, ...pola}]. */
+export function strategiesOf(c) {
+  if (!c) return [];
+  return [{ ...strategyFields(c), id: MAIN_STRATEGY, name: cleanName(c.strategyName) || MAIN_STRATEGY_NAME },
+    ...(Array.isArray(c.strategies) ? c.strategies : [])];
+}
+
+/** Strategie, do których przegląd przypisał ofertę; stare oferty bez tego pola należą do głównej. */
+export function offerStrategies(o, c) {
+  const known = new Set(strategiesOf(c).map((s) => s.id));
+  const ids = (Array.isArray(o.strategie) ? o.strategie : []).filter((x) => known.has(x));
+  return ids.length ? ids : [MAIN_STRATEGY];
+}
+
+/** Nowa strategia: kopia kryteriów głównej z nową nazwą. */
+export function newStrategy(c, id, name) {
+  return { ...strategyFields(c), id, name: cleanName(name) || "Nowa strategia" };
+}
+
+/* stare warianty {roomsMin, max}: tylko do przeniesienia na strategie */
 export function normalizeVariants(list) {
   return (Array.isArray(list) ? list : [])
     .map((v) => ({ roomsMin: Math.min(6, Math.max(1, Math.round(Number(v?.roomsMin) || 0))), max: Math.round(Number(v?.max) || 0) }))
-    .filter((v) => v.max > 0 && Number(v.roomsMin) >= 1)
-    .slice(0, MAX_VARIANTS);
-}
-
-/** Wariant, dzięki któremu oferta przeszła, gdy nie mieści się w głównych kryteriach; inaczej null. */
-export function matchedVariant(o, c) {
-  if (!c) return null;
-  const isBuy = c.mode === "kupno";
-  const variants = normalizeVariants(isBuy ? c.buy?.variants : c.rent?.variants);
-  if (!variants.length) return null;
-  const cost = totalCost(o, c.mode);
-  const rooms = num(o.pokoje);
-  const baseMax = isBuy ? (num(c.buy?.exceptionMax) || num(c.buy?.maxPrice)) : (num(c.rent?.exceptionMax) || num(c.rent?.maxTotal));
-  if (rooms >= num(c.roomsMin) && (!baseMax || cost <= baseMax)) return null;
-  return variants.find((v) => rooms >= v.roomsMin && cost <= v.max) || null;
+    .filter((v) => v.max > 0 && Number(v.roomsMin) >= 1);
 }
 
 /**

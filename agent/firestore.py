@@ -230,12 +230,23 @@ def build_urls(criteria, now=None):
     now = now or utcnow()
     c = criteria or {}
     buy = c.get("mode") == "kupno"
-    area = int(c.get("areaMin") or 0)
-    sub = (c.get("buy") if buy else c.get("rent")) or {}
-    variants = [v for v in (sub.get("variants") or []) if isinstance(v, dict) and num(v.get("max")) > 0]
-    # adresy obejmują wszystkie warianty: najmniej pokoi i najwyższa kwota, resztę odsiewa przegląd
-    rooms = max(1, min([int(num(c.get("roomsMin")) or 2)] + [int(num(v.get("roomsMin")) or 1) for v in variants] + [6]))
-    top = max([int(num(sub.get("exceptionMax")) or num(sub.get("maxPrice" if buy else "maxTotal")))] + [int(num(v["max"])) for v in variants])
+    sub_key, max_key = ("buy", "maxPrice") if buy else ("rent", "maxTotal")
+    # główne kryteria i dodatkowe strategie (pełne kryteria); adresy obejmują je wszystkie:
+    # najmniej pokoi, najmniejszy metraż, najwyższa kwota, resztę odsiewa przegląd
+    strategies = [c] + [x for x in (c.get("strategies") or []) if isinstance(x, dict)]
+    for v in ((c.get(sub_key) or {}).get("variants") or []):  # stare warianty sprzed strategii
+        if isinstance(v, dict) and num(v.get("max")) > 0:
+            strategies.append({"roomsMin": v.get("roomsMin"), "areaMin": c.get("areaMin"), sub_key: {max_key: v["max"]}})
+
+    def top_price(x):
+        sub = x.get(sub_key) or (c.get(sub_key) or {})
+        return int(num(sub.get("exceptionMax")) or num(sub.get(max_key)))
+
+    rooms = max(1, min([int(num(x.get("roomsMin", c.get("roomsMin"))) or 1) for x in strategies] + [6]))
+    if not strategies[1:] and not num(c.get("roomsMin")):
+        rooms = 2
+    area = min(int(num(x.get("areaMin", c.get("areaMin")))) for x in strategies)
+    top = max(top_price(x) for x in strategies)
     # przy wynajmie czynsz bywa osobno, więc sam najem ok. 300 zł poniżej limitu
     price = top if buy else max(0, top - 300)
     t = now.astimezone(WARSAW).strftime("%Y%m%d%H")

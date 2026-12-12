@@ -391,16 +391,17 @@ class UrlTests(unittest.TestCase):
         self.assertTrue(urls[1]["url"].endswith("&page=2&t=2026121214"), "t w czasie polskim, zmienia się co godzinę")
         self.assertNotIn("page=", urls[0]["url"])
 
-    def test_urls_cover_all_variants(self):
-        c = {"mode": "wynajem", "roomsMin": 3, "areaMin": 40,
-             "rent": {"maxTotal": 3600, "exceptionMax": 3900, "variants": [{"roomsMin": 2, "max": 3000}, {"roomsMin": 4, "max": 5000}, "zepsute"]}}
-        urls = fs.build_urls(c, self.NOW)
-        oto = urls[0]["url"]
-        self.assertIn("roomsNumber=%5BTWO%2C", oto, "najmniej pokoi z wariantów")
-        self.assertIn("priceMax=4700", oto, "najwyższa kwota z wariantów minus czynsz")
-        b = {"mode": "kupno", "roomsMin": 2, "buy": {"maxPrice": 700000, "exceptionMax": 750000, "variants": [{"roomsMin": 3, "max": 900000}]}}
-        self.assertIn("priceMax=900000", fs.build_urls(b, self.NOW)[0]["url"])
-        for u in urls:
+    def test_urls_cover_all_strategies(self):
+        c = {"mode": "wynajem", "roomsMin": 3, "areaMin": 45, "rent": {"maxTotal": 3600, "exceptionMax": 3900},
+             "strategies": [{"id": "male1234", "roomsMin": 2, "areaMin": 35, "rent": {"maxTotal": 3000}},
+                            {"id": "duze1234", "roomsMin": 4, "rent": {"maxTotal": 5000, "exceptionMax": 0}}, "zepsute"]}
+        oto = fs.build_urls(c, self.NOW)[0]["url"]
+        self.assertIn("roomsNumber=%5BTWO%2C", oto, "najmniej pokoi ze strategii")
+        self.assertIn("priceMax=4700", oto, "najwyższa kwota ze strategii minus czynsz")
+        self.assertIn("areaMin=35", oto, "najmniejszy metraż ze strategii")
+        old = {"mode": "kupno", "roomsMin": 2, "buy": {"maxPrice": 700000, "exceptionMax": 750000, "variants": [{"roomsMin": 3, "max": 900000}]}}
+        self.assertIn("priceMax=900000", fs.build_urls(old, self.NOW)[0]["url"], "stare warianty też")
+        for u in fs.build_urls(c, self.NOW):
             self.assertLessEqual(len(u["url"]), fs.URL_MAX)
 
     def test_buy_urls(self):
