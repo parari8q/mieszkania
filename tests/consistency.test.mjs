@@ -145,3 +145,13 @@ test("godziny harmonogramu są takie same w aplikacji i pomocniku", async () => 
   assert.deepEqual(pyHours, SCHEDULE_HOURS);
   assert.ok(guide.includes("agent/firestore.py due") && guide.includes("--profile ID start"));
 });
+
+test("manifest aplikacji wskazuje istniejące ikony, a service worker istniejące pliki", () => {
+  const m = JSON.parse(read("manifest.webmanifest"));
+  for (const i of m.icons) assert.ok(existsSync(join(ROOT, i.src)), `brak ikony ${i.src}`);
+  assert.ok(html.includes('rel="manifest" href="manifest.webmanifest"'));
+  const sw = read("sw.js");
+  const shell = JSON.parse(sw.match(/const SHELL = (\[[\s\S]*?\]);/)[1]);
+  for (const f of shell) if (f !== "./") assert.ok(existsSync(join(ROOT, f)), `sw.js zapisuje brakujący plik ${f}`);
+  for (const f of ["app.js", "logic.js", "store.js", "styles.css", "settings.js"]) assert.ok(shell.includes(f), `sw.js nie zapisuje ${f}`);
+});

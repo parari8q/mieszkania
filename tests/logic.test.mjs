@@ -4,7 +4,8 @@ import {
   DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, modeOf,
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
   randomId, isValidSpaceId, parseFirebaseConfig,
-  monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings
+  monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings,
+  normalizeVariants, matchedVariant
 } from "../logic.js";
 
 const NOW = new Date(2026, 11, 12, 15, 0); // 12.12.2026, czas lokalny
@@ -282,4 +283,23 @@ test("grupowanie duplikatów i linki do innych ogłoszeń", () => {
   const counts = countByStatus([a, b, c], "wynajem");
   assert.equal(counts.nowa, 2, "duplikat liczy się raz");
   assert.equal(counts.aktywne, 2);
+});
+
+test("warianty: czyszczenie zapisanych danych", () => {
+  assert.deepEqual(normalizeVariants(undefined), []);
+  assert.deepEqual(normalizeVariants([{ roomsMin: 3, max: 4500 }, { roomsMin: 9, max: "5000" }, { roomsMin: 2, max: 0 }, null, { max: 4000 }, { roomsMin: 1, max: 1 }]),
+    [{ roomsMin: 3, max: 4500 }, { roomsMin: 6, max: 5000 }, { roomsMin: 1, max: 4000 }]);
+  assert.deepEqual(mergeDefaults({ mode: "wynajem", rent: { variants: [{ roomsMin: 3, max: 4500 }] } }).rent.variants, [{ roomsMin: 3, max: 4500 }]);
+  assert.deepEqual(mergeDefaults({}).buy.variants, []);
+});
+
+test("warianty: który wariant wpuścił ofertę", () => {
+  const c = { ...defaultCriteria(), roomsMin: 2, rent: { ...defaultCriteria().rent, maxTotal: 3600, exceptionMax: 3900, variants: [{ roomsMin: 3, max: 4500 }] } };
+  assert.equal(matchedVariant({ pokoje: 2, cena: 3000, czynsz: 500 }, c), null, "mieści się w głównych kryteriach");
+  assert.equal(matchedVariant({ pokoje: 3, cena: 3000, czynsz: 500 }, c), null, "3 pokoje w głównym budżecie to też główne kryteria");
+  assert.deepEqual(matchedVariant({ pokoje: 3, cena: 3800, czynsz: 500, media: 200 }, c), { roomsMin: 3, max: 4500 });
+  assert.equal(matchedVariant({ pokoje: 2, cena: 4000, czynsz: 300 }, c), null, "2 pokoje ponad budżet nie pasują do wariantu");
+  assert.equal(matchedVariant({ pokoje: 3, cena: 3800 }, defaultCriteria()), null, "bez wariantów nic");
+  const b = { ...defaultCriteria("kupno"), roomsMin: 2, buy: { ...defaultCriteria("kupno").buy, maxPrice: 700000, exceptionMax: 0, variants: [{ roomsMin: 3, max: 900000 }] } };
+  assert.deepEqual(matchedVariant({ pokoje: 3, cena: 850000, czynsz: 700 }, b), { roomsMin: 3, max: 900000 });
 });

@@ -212,6 +212,13 @@ def cmd_start():
     print("zaznaczono start przeglądu")
 
 
+def num(v):
+    try:
+        return float(v) if v is not None and not isinstance(v, bool) else 0
+    except (TypeError, ValueError):
+        return 0
+
+
 OTODOM_ROOMS = ["ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX"]
 URL_MAX = 220  # dłuższych adresów narzędzie do pobierania stron nie otwiera
 
@@ -223,15 +230,14 @@ def build_urls(criteria, now=None):
     now = now or utcnow()
     c = criteria or {}
     buy = c.get("mode") == "kupno"
-    rooms = max(1, min(int(c.get("roomsMin") or 2), 6))
     area = int(c.get("areaMin") or 0)
-    if buy:
-        b = c.get("buy") or {}
-        price = int(b.get("exceptionMax") or b.get("maxPrice") or 0)
-    else:
-        r = c.get("rent") or {}
-        # czynsz bywa osobno, więc sam najem ok. 300 zł poniżej limitu wyjątków
-        price = max(0, int(r.get("exceptionMax") or r.get("maxTotal") or 0) - 300)
+    sub = (c.get("buy") if buy else c.get("rent")) or {}
+    variants = [v for v in (sub.get("variants") or []) if isinstance(v, dict) and num(v.get("max")) > 0]
+    # adresy obejmują wszystkie warianty: najmniej pokoi i najwyższa kwota, resztę odsiewa przegląd
+    rooms = max(1, min([int(num(c.get("roomsMin")) or 2)] + [int(num(v.get("roomsMin")) or 1) for v in variants] + [6]))
+    top = max([int(num(sub.get("exceptionMax")) or num(sub.get("maxPrice" if buy else "maxTotal")))] + [int(num(v["max"])) for v in variants])
+    # przy wynajmie czynsz bywa osobno, więc sam najem ok. 300 zł poniżej limitu
+    price = top if buy else max(0, top - 300)
     t = now.astimezone(WARSAW).strftime("%Y%m%d%H")
     kind = "sprzedaz" if buy else "wynajem"
 

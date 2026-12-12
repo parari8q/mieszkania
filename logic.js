@@ -20,8 +20,8 @@ export function defaultCriteria(mode = "wynajem") {
     avoidGroundFloor: false,
     nearMetro: false,
     parking: false,
-    rent: { maxTotal: 3600, exceptionMax: 3900, moveIn: "2027-01-01", furnished: true, pets: false, minMonths: 12 },
-    buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true, developer: true },
+    rent: { maxTotal: 3600, exceptionMax: 3900, moveIn: "2027-01-01", furnished: true, pets: false, minMonths: 12, variants: [] },
+    buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true, developer: true, variants: [] },
     avoid: [],
     notes: "",
     perDay: 10,
@@ -38,8 +38,8 @@ export function mergeDefaults(c) {
     mode: d.mode,
     districts: { ...(c?.districts || {}) },
     avoid: Array.isArray(c?.avoid) ? c.avoid : [],
-    rent: { ...d.rent, ...(c?.rent || {}) },
-    buy: { ...d.buy, ...(c?.buy || {}) },
+    rent: { ...d.rent, ...(c?.rent || {}), variants: normalizeVariants(c?.rent?.variants) },
+    buy: { ...d.buy, ...(c?.buy || {}), variants: normalizeVariants(c?.buy?.variants) },
     schedule: normalizeSchedule(c?.schedule)
   };
 }
@@ -328,3 +328,28 @@ export function searchState(profile, now = new Date()) {
 
 /** Czy profil był już kiedykolwiek przeszukany. */
 export const everReviewed = (profile) => Boolean(profile?.lastReviewAt || profile?.lastReview);
+
+/* ---------- dodatkowe warianty wyszukiwania ---------- */
+// Poza głównymi kryteriami (roomsMin + budżet) profil może mieć do 3 wariantów,
+// np. "2 pokoje do 3600 zł" i dodatkowo "3 pokoje do 4500 zł". Reszta kryteriów jest wspólna.
+export const MAX_VARIANTS = 3;
+
+export function normalizeVariants(list) {
+  return (Array.isArray(list) ? list : [])
+    .map((v) => ({ roomsMin: Math.min(6, Math.max(1, Math.round(Number(v?.roomsMin) || 0))), max: Math.round(Number(v?.max) || 0) }))
+    .filter((v) => v.max > 0 && Number(v.roomsMin) >= 1)
+    .slice(0, MAX_VARIANTS);
+}
+
+/** Wariant, dzięki któremu oferta przeszła, gdy nie mieści się w głównych kryteriach; inaczej null. */
+export function matchedVariant(o, c) {
+  if (!c) return null;
+  const isBuy = c.mode === "kupno";
+  const variants = normalizeVariants(isBuy ? c.buy?.variants : c.rent?.variants);
+  if (!variants.length) return null;
+  const cost = totalCost(o, c.mode);
+  const rooms = num(o.pokoje);
+  const baseMax = isBuy ? (num(c.buy?.exceptionMax) || num(c.buy?.maxPrice)) : (num(c.rent?.exceptionMax) || num(c.rent?.maxTotal));
+  if (rooms >= num(c.roomsMin) && (!baseMax || cost <= baseMax)) return null;
+  return variants.find((v) => rooms >= v.roomsMin && cost <= v.max) || null;
+}

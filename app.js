@@ -6,7 +6,7 @@ import {
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
-  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings
+  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings, matchedVariant, MAX_VARIANTS
 } from "./logic.js";
 
 /* ---------- stałe ---------- */
@@ -78,7 +78,12 @@ let migrating = false;
 let unsubOffers = () => {};
 
 /* ---------- start ---------- */
-if (!spaceId) renderLanding();
+// Ostatnio otwierana wyszukiwarka: aplikacja z ekranu głównego startuje od adresu bez ?s=, więc wraca do niej.
+const LAST_SPACE_KEY = "mieszkania-ostatnia";
+if (spaceId && isValidSpaceId(spaceId)) { try { localStorage.setItem(LAST_SPACE_KEY, location.search); } catch { /* blokada */ } }
+const lastSpace = () => { try { return localStorage.getItem(LAST_SPACE_KEY); } catch { return null; } };
+if (!spaceId && params.has("app") && lastSpace()) location.replace("./" + lastSpace());
+else if (!spaceId) renderLanding();
 else if (!isValidSpaceId(spaceId)) { $app.replaceChildren(errorBox("Ten link jest niepełny albo uszkodzony.")); }
 else start();
 
@@ -166,11 +171,52 @@ function render() {
   const v = state.view;
   const nodes = [];
   if (DEMO) nodes.push(el("div", { class: "demo-banner" }, "Tryb demo: dane zapisują się tylko w tej przeglądarce. Po wklejeniu konfiguracji Firebase będą wspólne dla wszystkich z linkiem."));
-  nodes.push(profileBar());
+  if (v !== "settings") nodes.push(profileBar());
+  if (v === "settings") nodes.push(renderSettings());
   if (v === "offers") nodes.push(renderOffers());
   if (v === "criteria") nodes.push(renderCriteria());
   if (v === "about") nodes.push(renderAbout());
   $app.replaceChildren(...nodes);
+}
+
+/* ---------- ustawienia (tego urządzenia) ---------- */
+function renderSettings() {
+  const S = window.mieszkaniaSettings;
+  if (!S) return el("div", { class: "card" }, el("p", {}, "Ustawienia nie są dostępne w tej przeglądarce."));
+  const cur = S.load();
+  const row = (title, sub, control) => el("div", { class: "toggle-row" },
+    el("div", {}, el("div", { class: "t-title" }, title), sub ? el("div", { class: "t-sub" }, sub) : null), control);
+
+  const theme = segmented([["system", "Jak w telefonie"], ["light", "Jasny"], ["dark", "Ciemny"]], cur.theme, (t) => S.save({ theme: t }), "small");
+  const text = segmented([["normal", "Zwykły"], ["large", "Większy"]], cur.text, (t) => S.save({ text: t }), "small");
+
+  const installBox = el("div", {});
+  const drawInstall = () => {
+    let content;
+    if (S.installed()) content = el("p", { class: "hint", style: "margin:0" }, "Aplikacja jest zainstalowana na tym urządzeniu.");
+    else if (S.canInstall()) content = el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
+      if (await S.install()) toast("Zainstalowano. Ikona jest na ekranie głównym.");
+      drawInstall();
+    } }, "Zainstaluj aplikację");
+    else content = el("p", { class: "hint", style: "margin:0" },
+      /iPhone|iPad/.test(navigator.userAgent)
+        ? "W Safari: przycisk Udostępnij, potem „Do ekranu początkowego”."
+        : "W Chrome: menu ⋮, potem „Zainstaluj aplikację” albo „Dodaj do ekranu głównego”.");
+    installBox.replaceChildren(content);
+    window.addEventListener("mieszkania-install", drawInstall, { once: true });
+  };
+  drawInstall();
+
+  return el("div", { class: "settings" },
+    el("div", { class: "section-head" }, el("h1", {}, "Ustawienia"), el("span", { class: "hint" }, "Dotyczą tylko tego urządzenia")),
+    el("div", { class: "card section" },
+      el("div", { class: "section-head" }, el("h2", {}, "Wygląd")),
+      row("Motyw", "ciemny jest wygodniejszy wieczorem", theme),
+      row("Wielkość tekstu", null, text)),
+    el("div", { class: "card section" },
+      el("div", { class: "section-head" }, el("h2", {}, "Aplikacja na telefonie")),
+      el("p", { class: "hint", style: "margin:0 0 12px" }, "Po instalacji wyszukiwarka ma własną ikonę na ekranie głównym, otwiera się na pełnym ekranie i od razu na tej wyszukiwarce."),
+      installBox));
 }
 
 /* ---------- profile ---------- */
@@ -396,6 +442,8 @@ function offerCard(group, c) {
   facts.push(o.balkon ? el("span", { class: "fact good" }, "balkon") : el("span", { class: "fact warn" }, "bez balkonu"));
   if (isBuy && pricePerM2(o)) facts.push(el("span", { class: "fact" }, `${fmt.format(pricePerM2(o))} zł/m²`));
   if (days != null) facts.push(el("span", { class: days > 21 ? "fact good" : "fact" }, days > 21 ? `${days} dni na rynku, można negocjować` : `${days} dni na rynku`));
+  const variant = matchedVariant(o, c);
+  if (variant) facts.push(el("span", { class: "fact" }, `wariant: od ${variant.roomsMin} pok. do ${money(variant.max)}`));
   if (o.rokBudowy) facts.push(el("span", { class: "fact" }, `rok ${o.rokBudowy}`));
   if (o.prywatnie === true) facts.push(el("span", { class: "fact good" }, "bez pośrednika"));
   if (o.prywatnie === false) facts.push(el("span", { class: "fact" }, "biuro"));
@@ -595,8 +643,33 @@ function renderCriteria() {
         field("Budżet miesięczny", "łącznie z czynszem i mediami", num(d.rent, "maxTotal", "zł")),
         field("Ładne wyjątki do", "dla wyróżniających się mieszkań", num(d.rent, "exceptionMax", "zł")));
 
+  // dodatkowe warianty: inne pokoje do innej kwoty, reszta kryteriów wspólna
+  const vTarget = isBuy ? d.buy : d.rent;
+  if (!Array.isArray(vTarget.variants)) vTarget.variants = [];
+  const variantsBox = el("div", { class: "variants" });
+  const drawVariants = () => {
+    variantsBox.replaceChildren(
+      ...vTarget.variants.map((v, i) => el("div", { class: "variant-row" },
+        el("span", { class: "variant-label" }, "Także od"),
+        stepper(v, "roomsMin", 1, 6),
+        el("span", { class: "variant-label" }, "pok. do"),
+        num(v, "max", "zł", { step: isBuy ? 5000 : 50 }),
+        el("button", { class: "btn btn-sm btn-ghost", "aria-label": "usuń wariant", onclick: () => { vTarget.variants.splice(i, 1); drawVariants(); markDirty(); } }, "×"))),
+      vTarget.variants.length < MAX_VARIANTS
+        ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => {
+            const base = isBuy ? d.buy.maxPrice : d.rent.maxTotal;
+            vTarget.variants.push({ roomsMin: Math.min(6, (d.roomsMin || 2) + 1), max: Math.round((base || 0) * 1.25 / 100) * 100 });
+            drawVariants(); markDirty();
+          } }, "+ Dodaj wariant")
+        : null);
+  };
+  drawVariants();
+
   const budgetCard = el("div", { class: "card section" },
-    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget);
+    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget,
+    el("div", { class: "field", style: "margin-top:14px" },
+      el("label", {}, "Dodatkowe warianty", el("span", { class: "sub" }, ` np. większe mieszkanie za wyższą kwotę; pozostałe kryteria są wspólne`)),
+      variantsBox));
 
   // mieszkanie
   const flatCard = el("div", { class: "card section" },
@@ -709,7 +782,7 @@ function renderAbout() {
       el("h2", {}, "Codzienny przegląd"),
       el("p", {}, "W wybrane dni o wybranej godzinie (zakładka Kryteria, Harmonogram) albo po kliknięciu „Wyszukaj teraz” przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
       el("p", {}, "Każda osoba może mieć swój profil z własnymi kryteriami, ofertami i ocenami. Przegląd szuka dla każdego profilu osobno, a profil wybierasz na górze strony."),
-      el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Dwa razy w tygodniu przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne.")
+      el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Przy pierwszym wyszukiwaniu każdego dnia przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne, a nieaktualne przenosi do zakładki Nieaktualne.")
     ),
     el("div", { class: "card section" },
       el("h2", {}, "Udostępnianie"),

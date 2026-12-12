@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".webmanifest": "application/manifest+json", ".png": "image/png" };
 
 let server, base, browser;
 
@@ -481,6 +481,99 @@ test("duplikaty: jedno mieszkanie z dwóch ogłoszeń to jedna karta, a decyzja 
   assert.match(await statusTab(page, "Odrzucone").textContent(), /\(1\)/);
   await statusTab(page, "Odrzucone").click();
   assert.equal(await offers(page).count(), 1);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("warianty: drugi wariant zapisuje się i oznacza oferty, które dzięki niemu przeszły", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const id = new URL(page.url()).searchParams.get("s");
+  await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const prof = Object.values(data.spaces[id].profiles)[0];
+    prof.offers["big"] = { id: "big", mode: "wynajem", status: "nowa", dzielnica: "Wola", ulica: "Wolska 1", pokoje: 3, metraz: 60,
+      cena: 3800, czynsz: 400, media: 200, dodano: "2099-01-01" };
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+  }, id);
+  await page.reload(); await page.locator(".offer").first().waitFor();
+  await page.locator('.tab[data-view="criteria"]').click();
+  const box = page.locator(".variants");
+  await box.getByRole("button", { name: "+ Dodaj wariant" }).click();
+  const row = box.locator(".variant-row");
+  assert.equal(await row.count(), 1);
+  assert.equal(await row.locator(".stepper span").textContent(), "3", "domyślnie o pokój więcej");
+  await row.locator("input").fill("4500");
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  await page.reload();
+  await page.locator('.tab[data-view="criteria"]').click();
+  assert.equal(await page.locator(".variant-row input").inputValue(), "4500");
+  await page.locator('.tab[data-view="offers"]').click();
+  const big = offers(page).filter({ has: page.locator("h3", { hasText: "Wola" }) });
+  assert.match(await big.locator(".fact", { hasText: "wariant" }).textContent(), /od 3 pok\. do 4\s?500 zł/);
+  assert.equal(await page.locator(".fact", { hasText: "wariant" }).count(), 1, "oferty z głównych kryteriów bez dopisku");
+  // usunięcie wariantu
+  await page.locator('.tab[data-view="criteria"]').click();
+  await page.getByRole("button", { name: "usuń wariant" }).click();
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  assert.equal(await page.locator(".variant-row").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("ustawienia: ciemny motyw i większy tekst zostają po odświeżeniu", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const html = page.locator("html");
+  assert.equal(await html.getAttribute("data-theme"), "light");
+  await page.getByRole("button", { name: "Ustawienia" }).click();
+  assert.match(await page.locator("h1").textContent(), /Ustawienia/);
+  await page.getByRole("button", { name: "Ciemny" }).click();
+  await page.getByRole("button", { name: "Większy" }).click();
+  assert.equal(await html.getAttribute("data-theme"), "dark");
+  assert.equal(await page.locator('meta[name="theme-color"]').getAttribute("content"), "#1E2320");
+  await page.reload(); await page.locator(".offer").first().waitFor();
+  assert.equal(await html.getAttribute("data-theme"), "dark");
+  assert.equal(await html.getAttribute("data-text"), "large");
+  const bg = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+  assert.equal(bg, "rgb(30, 35, 32)");
+  await page.getByRole("button", { name: "Ustawienia" }).click();
+  await page.getByRole("button", { name: "Jasny" }).click();
+  assert.equal(await html.getAttribute("data-theme"), "light");
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("motyw systemowy idzie za ustawieniem telefonu", async () => {
+  const page = await newPage({ colorScheme: "dark" });
+  await createSpace(page);
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "dark");
+  await page.context().close();
+});
+
+test("instalacja: manifest z ikonami, service worker i powrót do ostatniej wyszukiwarki", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const search = new URL(page.url()).search;
+  const manifest = await page.evaluate(async () => {
+    const href = document.querySelector('link[rel="manifest"]').href;
+    const m = await (await fetch(href)).json();
+    const icons = await Promise.all(m.icons.map(async (i) => (await fetch(new URL(i.src, href))).headers.get("content-type")));
+    return { ...m, iconTypes: icons };
+  });
+  assert.equal(manifest.display, "standalone");
+  assert.ok(manifest.icons.some((i) => i.sizes === "192x192") && manifest.icons.some((i) => i.sizes === "512x512"));
+  assert.ok(manifest.icons.some((i) => i.purpose === "maskable"));
+  assert.deepEqual([...new Set(manifest.iconTypes)], ["image/png"]);
+  const sw = await page.evaluate(async () => (await navigator.serviceWorker.ready).active?.scriptURL || "");
+  assert.match(sw, /sw\.js$/);
+  // start z ikony: adres z manifestu bez ?s= wraca do ostatniej wyszukiwarki
+  await page.goto(new URL(manifest.start_url, base).href);
+  await page.waitForURL((u) => u.search === search);
+  await page.locator(".offer").first().waitFor();
+  // zwykłe wejście na stronę główną nadal pokazuje tworzenie nowej wyszukiwarki
+  await page.goto(base);
+  await page.getByPlaceholder("np. Mieszkanie dla Ani").waitFor();
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
