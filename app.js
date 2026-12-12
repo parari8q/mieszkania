@@ -582,6 +582,7 @@ function renderCriteria() {
       toggleRow("Blisko metra", "do ok. 15 minut pieszo", d, "nearMetro"),
       toggleRow("Miejsce parkingowe", "mile widziane", d, "parking"),
       isBuy ? toggleRow("Kredyt hipoteczny", "tylko oferty, które da się kupić na kredyt", d.buy, "mortgage") : toggleRow("Umeblowane", "odrzucaj puste mieszkania", d.rent, "furnished"),
+      isBuy ? toggleRow("Nowe w stanie deweloperskim", "mieszkania z rynku pierwotnego do wykończenia (bez podłóg, kuchni, łazienki)", d.buy, "developer") : null,
       isBuy ? null : toggleRow("Ze zwierzęciem", "tylko oferty, gdzie zwierzęta są dozwolone", d.rent, "pets")
     )
   );

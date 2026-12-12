@@ -21,7 +21,7 @@ export function defaultCriteria(mode = "wynajem") {
     nearMetro: false,
     parking: false,
     rent: { maxTotal: 3600, exceptionMax: 3900, moveIn: "2027-01-01", furnished: true, pets: false, minMonths: 12 },
-    buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true },
+    buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true, developer: true },
     avoid: [],
     notes: "",
     perDay: 10,

@@ -14,7 +14,7 @@ Wyszukiwarka ma profile (każda osoba swój), a każdy profil ma własne kryteri
 - `python3 agent/firestore.py space` → nazwa profilu, `criteria` i `lastReview`. Najważniejsze pola:
   - `mode`: `wynajem` albo `kupno`
   - `rent.maxTotal` (budżet miesięczny łącznie z czynszem i mediami), `rent.exceptionMax`, `rent.moveIn`, `rent.furnished`, `rent.pets`, `rent.minMonths`
-  - `buy.maxPrice`, `buy.exceptionMax`, `buy.maxPerM2` (0 = bez limitu), `buy.market` (oba/pierwotny/wtorny), `buy.condition`, `buy.mortgage`
+  - `buy.maxPrice`, `buy.exceptionMax`, `buy.maxPerM2` (0 = bez limitu), `buy.market` (oba/pierwotny/wtorny), `buy.condition`, `buy.mortgage`, `buy.developer`
   - `roomsMin`, `areaMin`, `districts` (mapa dzielnica → `want` albo `avoid`), `balcony` (wymagany/mile/obojetne), `elevator`, `avoidGroundFloor`, `nearMetro`, `parking`
   - `avoid` (lista `{text, auto}`): rzeczy do odrzucania; `notes`: dodatkowe uwagi; `perDay`: limit ofert dziennie
   - `schedule` (`enabled`, `days` 1–7 od poniedziałku, `hour`): harmonogram; obsługuje go polecenie `due`, nie musisz go sprawdzać sam
@@ -28,7 +28,9 @@ Przejrzyj oferty ze statusem `odrzucona` i ich `opinia`. Jeśli ta sama cecha po
 Rób to tylko przy pierwszym przeglądzie profilu danego dnia (gdy `lastReview` z kroku 1 jest z wcześniejszego dnia). Dla ofert ze statusem `nowa` albo `ulubiona` otwórz `link` (WebFetch; jeśli odmówi, WebSearch po ID ogłoszenia). Niedostępne (nieaktywne, usunięte, przekierowanie na listę, 404/410) → `python3 agent/firestore.py status ID nieaktualna`. Gdy nie da się ustalić, zostaw i wymień w podsumowaniu. Przy okazji uzupełnij brakującą `dataOgloszenia` przez `patch`.
 
 ## 4. Wyszukiwanie
-Adresy wyników weź z `python3 agent/firestore.py --profile ID urls` (Otodom i OLX, po dwie strony, najnowsze najpierw, z ceną, metrażem i pokojami z kryteriów). Nie składaj ich sam. Otwórz każdy przez WebFetch i w prompcie poproś o listę ogłoszeń z tytułem, ceną, metrażem, pokojami, dzielnicą, pełnym adresem ogłoszenia i datą dodania.
+Narzędzie WebFetch w zaplanowanym zadaniu otwiera pewnie tylko adresy, które pojawiły się w rozmowie (w treści zadania albo w wynikach WebFetch/WebSearch). Dlatego **zacznij od adresów wyników wpisanych w treść zadania** (Otodom i OLX, wynajem i kupno, po dwie strony, najnowsze najpierw); filtruj według kryteriów profilu sam. Adresy z `python3 agent/firestore.py --profile ID urls` (dokładnie z kryteriami profilu) próbuj tylko dodatkowo; jeśli WebFetch ich nie otworzy, nie szukaj obejścia. Otwierając listę, w prompcie poproś o ogłoszenia z tytułem, ceną, czynszem, metrażem, pokojami, dzielnicą, pełnym adresem ogłoszenia i datą dodania.
+
+**Inne portale** (Domiporta, Adresowo, Gratka, Nieruchomosci-online) przeszukuj przez WebSearch, np. `site:domiporta.pl mieszkanie 3 pokoje Warszawa sprzedaż`, `site:adresowo.pl mieszkanie Warszawa wynajem 2 pokoje`, `site:gratka.pl mieszkanie Warszawa wynajem`, i otwieraj ogłoszenia z wyników. Wyniki wyszukiwarki nie są posortowane po dacie, więc sprawdzaj datę dodania albo aktualność w samym ogłoszeniu; ogłoszenia starsze niż ok. 2 tygodnie pomijaj. Id oferty: `domiporta-NUMER`, `adresowo-KOD`, `gratka-NUMER`, `nol-NUMER` (z adresu). Morizon blokuje pobieranie, pomiń go.
 
 Gdy wynik jest wadliwy, nie poddawaj się po pierwszej próbie:
 - **stara kopia** (daty sprzed kilku dni, notatka o `retrieved_at` sprzed kilku godzin) albo **lista nieposortowana od najnowszych**: dopisz do adresu `&r=` z dowolnymi 4 cyframi (np. aktualna minuta i sekunda) i pobierz ponownie; maksymalnie 2 powtórki na adres;
@@ -41,8 +43,8 @@ Bierz pod uwagę ogłoszenia dodane lub odświeżone w ciągu ostatnich 48 godzi
 
 ## 5. Ocena ofert
 Otwórz każde pasujące ogłoszenie i sprawdź kryteria:
-- **Wynajem:** koszt łączny = najem + czynsz + realnie szacowane media (prąd/gaz osobno: doszacuj ok. 150–250 zł) ≤ `rent.maxTotal`. Do `rent.exceptionMax` tylko mieszkania, które wyraźnie się wyróżniają (wtedy `wyjatek: true`). Termin: wprowadzka od `rent.moveIn`; oferty "od zaraz" tylko, gdy termin wygląda na negocjowalny (zaznacz w uwagach). `furnished` → odrzucaj nieumeblowane; `pets` → tylko ze zwierzętami dozwolonymi; najem krótszy niż `minMonths` odrzucaj.
-- **Kupno:** cena ≤ `buy.maxPrice` (wyjątki do `buy.exceptionMax`), cena za m² ≤ `buy.maxPerM2`, jeśli ustawiona. Rynek wg `buy.market`. `condition`: "do zamieszkania" → odrzucaj "do remontu"; "do odswiezenia" → dopuszczaj odświeżenie, nie generalny remont. `mortgage` → odrzucaj oferty "tylko za gotówkę", lokale bez księgi wieczystej, spółdzielcze bez KW, udziały.
+- **Wynajem:** koszt łączny = najem + czynsz + realnie szacowane media (prąd/gaz osobno: doszacuj ok. 150–250 zł) ≤ `rent.maxTotal`. Do `rent.exceptionMax` tylko mieszkania, które wyraźnie się wyróżniają (wtedy `wyjatek: true`). Termin: `rent.moveIn` to planowana wprowadzka. **Nie odrzucaj ofert dostępnych wcześniej** (od zaraz, od stycznia itp.): dodawaj je i napisz w podsumowaniu, od kiedy są dostępne, a w uwagach pytanie, czy właściciel poczeka. Odrzucaj tylko oferty dostępne dopiero ponad 2 miesiące po `rent.moveIn`. `furnished` → odrzucaj nieumeblowane; `pets` → tylko ze zwierzętami dozwolonymi; najem krótszy niż `minMonths` odrzucaj.
+- **Kupno:** cena ≤ `buy.maxPrice` (wyjątki do `buy.exceptionMax`), cena za m² ≤ `buy.maxPerM2`, jeśli ustawiona. Rynek wg `buy.market`. `condition` dotyczy rynku wtórnego: "do zamieszkania" → odrzucaj "do remontu" i "do wykończenia"; "do odswiezenia" → dopuszczaj odświeżenie, nie generalny remont. Nowe mieszkania z rynku pierwotnego w stanie deweloperskim ("do wykończenia" od dewelopera) oceniaj według `developer`: `true` → dodawaj niezależnie od `condition` i napisz w podsumowaniu „stan deweloperski, do wykończenia”; `false` → odrzucaj. `mortgage` → odrzucaj oferty "tylko za gotówkę", lokale bez księgi wieczystej, spółdzielcze bez KW, udziały.
 - **Zawsze:** pokoje ≥ `roomsMin` i to prawdziwe pokoje (odrzucaj wnęki, antresole, sypialnie za szafą lub kotarą, sypialnie przechodnie przy `roomsMin` 2), metraż ≥ `areaMin`. Dzielnice z `avoid` pomijaj, `want` traktuj jako plus. `balcony: wymagany` → bez balkonu odrzucaj; `mile` → dodawaj, ale zaznacz brak. `elevator` → odrzucaj piętra od 3. w górę bez windy. `avoidGroundFloor` → odrzucaj parter. `nearMetro` → preferuj do ok. 15 min pieszo do metra. Odrzucaj wszystko z `avoid` i bierz pod uwagę `notes`.
 
 ## 6. Zapis
@@ -50,9 +52,9 @@ Maksymalnie `perDay` ofert dziennie na profil, najlepsze najpierw. Zapisz je do 
 
 | pole | znaczenie |
 |---|---|
-| `id` | `otodom-ID4Endf` albo `olx-ID1dzM39` (z adresu ogłoszenia) |
+| `id` | `otodom-ID4Endf`, `olx-ID1dzM39`, `domiporta-156514117`, `adresowo-z9r5t4` (z adresu ogłoszenia) |
 | `mode` | `wynajem` / `kupno` (z kryteriów) |
-| `serwis` | `Otodom` / `OLX` |
+| `serwis` | `Otodom`, `OLX`, `Domiporta`, `Adresowo`, `Gratka`, `Nieruchomosci-online` |
 | `link` | adres bez parametrów śledzących (bez części po `?`) |
 | `dzielnica`, `ulica` | np. `Mokotów`, `ul. Batorego (Stary Mokotów)` |
 | `metraz`, `pokoje`, `pietro` | liczby (`pietro`: 0 = parter) |

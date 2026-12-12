@@ -210,3 +210,9 @@ test("stan wyszukiwania: zlecone, trwa, zakończone, zawieszone", () => {
   assert.equal(searchState({ searchRequestedAt: "zła data" }, now).kind, "idle");
   assert.ok(everReviewed({ lastReview: "2026-12-11T15:00" }) && !everReviewed({}));
 });
+
+test("kupno: nowe w stanie deweloperskim domyślnie dopuszczone, zapisana wartość zostaje", () => {
+  assert.equal(defaultCriteria("kupno").buy.developer, true);
+  assert.equal(mergeDefaults({ mode: "kupno", buy: { maxPrice: 1 } }).buy.developer, true);
+  assert.equal(mergeDefaults({ mode: "kupno", buy: { developer: false } }).buy.developer, false);
+});

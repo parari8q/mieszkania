@@ -178,6 +178,7 @@ test("przełączenie na kupno zmienia oferty i pola kryteriów", async () => {
   await page.locator('.tab[data-view="criteria"]').click();
   assert.ok(await page.getByText("Maksymalna cena").isVisible());
   assert.ok(await page.getByText("Rynek").isVisible());
+  assert.ok(await page.getByText("Nowe w stanie deweloperskim").isVisible());
   assert.equal(await page.getByText("Wprowadzka od").count(), 0);
   await page.context().close();
 });
