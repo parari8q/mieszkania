@@ -6,7 +6,7 @@ import {
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
-  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings
+  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings, matchedVariant, MAX_VARIANTS
 } from "./logic.js";
 
 /* ---------- stałe ---------- */
@@ -396,6 +396,8 @@ function offerCard(group, c) {
   facts.push(o.balkon ? el("span", { class: "fact good" }, "balkon") : el("span", { class: "fact warn" }, "bez balkonu"));
   if (isBuy && pricePerM2(o)) facts.push(el("span", { class: "fact" }, `${fmt.format(pricePerM2(o))} zł/m²`));
   if (days != null) facts.push(el("span", { class: days > 21 ? "fact good" : "fact" }, days > 21 ? `${days} dni na rynku, można negocjować` : `${days} dni na rynku`));
+  const variant = matchedVariant(o, c);
+  if (variant) facts.push(el("span", { class: "fact" }, `wariant: od ${variant.roomsMin} pok. do ${money(variant.max)}`));
   if (o.rokBudowy) facts.push(el("span", { class: "fact" }, `rok ${o.rokBudowy}`));
   if (o.prywatnie === true) facts.push(el("span", { class: "fact good" }, "bez pośrednika"));
   if (o.prywatnie === false) facts.push(el("span", { class: "fact" }, "biuro"));
@@ -595,8 +597,33 @@ function renderCriteria() {
         field("Budżet miesięczny", "łącznie z czynszem i mediami", num(d.rent, "maxTotal", "zł")),
         field("Ładne wyjątki do", "dla wyróżniających się mieszkań", num(d.rent, "exceptionMax", "zł")));
 
+  // dodatkowe warianty: inne pokoje do innej kwoty, reszta kryteriów wspólna
+  const vTarget = isBuy ? d.buy : d.rent;
+  if (!Array.isArray(vTarget.variants)) vTarget.variants = [];
+  const variantsBox = el("div", { class: "variants" });
+  const drawVariants = () => {
+    variantsBox.replaceChildren(
+      ...vTarget.variants.map((v, i) => el("div", { class: "variant-row" },
+        el("span", { class: "variant-label" }, "Także od"),
+        stepper(v, "roomsMin", 1, 6),
+        el("span", { class: "variant-label" }, "pok. do"),
+        num(v, "max", "zł", { step: isBuy ? 5000 : 50 }),
+        el("button", { class: "btn btn-sm btn-ghost", "aria-label": "usuń wariant", onclick: () => { vTarget.variants.splice(i, 1); drawVariants(); markDirty(); } }, "×"))),
+      vTarget.variants.length < MAX_VARIANTS
+        ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => {
+            const base = isBuy ? d.buy.maxPrice : d.rent.maxTotal;
+            vTarget.variants.push({ roomsMin: Math.min(6, (d.roomsMin || 2) + 1), max: Math.round((base || 0) * 1.25 / 100) * 100 });
+            drawVariants(); markDirty();
+          } }, "+ Dodaj wariant")
+        : null);
+  };
+  drawVariants();
+
   const budgetCard = el("div", { class: "card section" },
-    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget);
+    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget,
+    el("div", { class: "field", style: "margin-top:14px" },
+      el("label", {}, "Dodatkowe warianty", el("span", { class: "sub" }, ` np. większe mieszkanie za wyższą kwotę; pozostałe kryteria są wspólne`)),
+      variantsBox));
 
   // mieszkanie
   const flatCard = el("div", { class: "card section" },

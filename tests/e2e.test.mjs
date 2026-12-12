@@ -484,3 +484,39 @@ test("duplikaty: jedno mieszkanie z dwóch ogłoszeń to jedna karta, a decyzja 
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
+
+test("warianty: drugi wariant zapisuje się i oznacza oferty, które dzięki niemu przeszły", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const id = new URL(page.url()).searchParams.get("s");
+  await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const prof = Object.values(data.spaces[id].profiles)[0];
+    prof.offers["big"] = { id: "big", mode: "wynajem", status: "nowa", dzielnica: "Wola", ulica: "Wolska 1", pokoje: 3, metraz: 60,
+      cena: 3800, czynsz: 400, media: 200, dodano: "2099-01-01" };
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+  }, id);
+  await page.reload(); await page.locator(".offer").first().waitFor();
+  await page.locator('.tab[data-view="criteria"]').click();
+  const box = page.locator(".variants");
+  await box.getByRole("button", { name: "+ Dodaj wariant" }).click();
+  const row = box.locator(".variant-row");
+  assert.equal(await row.count(), 1);
+  assert.equal(await row.locator(".stepper span").textContent(), "3", "domyślnie o pokój więcej");
+  await row.locator("input").fill("4500");
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  await page.reload();
+  await page.locator('.tab[data-view="criteria"]').click();
+  assert.equal(await page.locator(".variant-row input").inputValue(), "4500");
+  await page.locator('.tab[data-view="offers"]').click();
+  const big = offers(page).filter({ has: page.locator("h3", { hasText: "Wola" }) });
+  assert.match(await big.locator(".fact", { hasText: "wariant" }).textContent(), /od 3 pok\. do 4\s?500 zł/);
+  assert.equal(await page.locator(".fact", { hasText: "wariant" }).count(), 1, "oferty z głównych kryteriów bez dopisku");
+  // usunięcie wariantu
+  await page.locator('.tab[data-view="criteria"]').click();
+  await page.getByRole("button", { name: "usuń wariant" }).click();
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  assert.equal(await page.locator(".variant-row").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});

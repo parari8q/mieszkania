@@ -289,3 +289,7 @@ textarea.input { min-height: 84px; resize: vertical; }
 .flags li { margin: 2px 0; }
 .also-on { color: var(--muted); font-size: 13px; margin-right: 6px; }
 .also-on a { color: var(--sage-dark); }
+.variants { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.variant-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.variant-row .input-suffix { width: 150px; }
+.variant-label { color: var(--muted); font-size: 14px; }
