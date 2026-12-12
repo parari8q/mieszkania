@@ -349,9 +349,13 @@ function searchPanel(first) {
       st.kind === "idle" ? el("p", { class: "hint" }, `Wyszukiwanie ruszy ${startsWhen} (przegląd działa między ${SCHEDULE_HOURS[0]}:00 a ${SCHEDULE_HOURS[SCHEDULE_HOURS.length - 1]}:00). ${next ? "Potem automatycznie: " + next + "." : ""}`) : null,
       el("div", { class: "first-actions" }, btn, toSchedule));
   }
+  const note = st.kind === "idle" && p.lastReviewNote
+    ? el("p", { class: "review-note" }, el("b", {}, "Podsumowanie ostatniego wyszukiwania: "), p.lastReviewNote)
+    : null;
   return el("div", { class: "search-bar" + (st.kind !== "idle" ? " busy" : "") },
     el("span", { class: "search-status" }, st.kind !== "idle" ? el("i", { class: "pulse", "aria-hidden": "true" }) : null, status),
-    el("div", { class: "search-actions" }, toSchedule, btn));
+    el("div", { class: "search-actions" }, toSchedule, btn),
+    note);
 }
 
 function goTo(view, anchor) {

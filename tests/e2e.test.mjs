@@ -423,3 +423,22 @@ test("harmonogram: dni, godzina i wyłączenie zapisują się w kryteriach profi
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
+
+test("notka z ostatniego wyszukiwania jest widoczna nad ofertami", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const id = new URL(page.url()).searchParams.get("s");
+  await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const prof = Object.values(data.spaces[id].profiles)[0];
+    prof.doc.lastReviewAt = new Date().toISOString();
+    prof.doc.lastReviewNote = "Przejrzano 46 ofert, dodano 0. Najczęściej: do remontu (18). <b>x</b>";
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+  }, id);
+  await page.reload();
+  const note = page.locator(".review-note");
+  await note.waitFor();
+  assert.match(await note.textContent(), /Przejrzano 46 ofert, dodano 0\. Najczęściej: do remontu \(18\)\. <b>x<\/b>/);
+  assert.match(await page.locator(".search-bar").textContent(), /Ostatnie wyszukiwanie:/);
+  await page.context().close();
+});

@@ -275,3 +275,5 @@ textarea.input { min-height: 84px; resize: vertical; }
   .search-actions { margin-left: 0; width: 100%; }
   .search-actions .btn-primary { flex: 1; }
 }
+.review-note { flex-basis: 100%; margin: 4px 0 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; color: var(--text); line-height: 1.5; }
+.review-note b { font-weight: 600; color: var(--sage-dark); }

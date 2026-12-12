@@ -88,6 +88,6 @@ test("profile wyszukiwarki z krótkim identyfikatorem są niedostępne", async (
 
 test("profile: przycisk Wyszukaj i pola przeglądu są dozwolone", async () => {
   await assertSucceeds(setDoc(doc(db, "spaces", ID, "profiles", P), { searchRequestedAt: "2026-12-12T11:50:00Z" }, { merge: true }));
-  await assertSucceeds(setDoc(doc(db, "spaces", ID, "profiles", P), { searchStartedAt: "x", lastReviewAt: "y", lastReview: "z" }, { merge: true }));
+  await assertSucceeds(setDoc(doc(db, "spaces", ID, "profiles", P), { searchStartedAt: "x", lastReviewAt: "y", lastReview: "z", lastReviewNote: "Przejrzano 10 ofert" }, { merge: true }));
   await assertFails(setDoc(doc(db, "spaces", ID, "profiles", P), { searchHack: true }, { merge: true }));
 });

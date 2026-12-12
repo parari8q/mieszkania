@@ -312,6 +312,30 @@ class DueCommandTests(Base):
             self.assertEqual(json.loads(self.run_cmd(fs.cmd_due)), [])
 
 
+class NoteTests(Base):
+    def test_reviewed_saves_trimmed_note(self):
+        self.run_cmd(fs.cmd_reviewed, "  Przejrzano 46 ofert,\n dodano 2.  " + "x" * 1000)
+        doc = fs.unfields({"fields": self.fake.docs[SPACE]})
+        self.assertTrue(doc["lastReviewNote"].startswith("Przejrzano 46 ofert, dodano 2. x"))
+        self.assertEqual(len(doc["lastReviewNote"]), fs.NOTE_MAX)
+        self.run_cmd(fs.cmd_reviewed)
+        self.assertEqual(fs.unfields({"fields": self.fake.docs[SPACE]})["lastReviewNote"], "", "stara notka znika")
+
+    def test_reviewed_falls_back_when_rules_reject_note(self):
+        real = self.fake.urlopen
+
+        def strict(req, context=None, timeout=None):
+            if "lastReviewNote" in req.full_url:
+                raise fs.urllib.error.HTTPError(req.full_url, 403, "denied", {}, io.BytesIO(b"PERMISSION_DENIED"))
+            return real(req, context, timeout)
+        with mock.patch.object(fs.urllib.request, "urlopen", strict):
+            out = self.run_cmd(fs.cmd_reviewed, "notka")
+        doc = fs.unfields({"fields": self.fake.docs[SPACE]})
+        self.assertIn("lastReviewAt", doc)
+        self.assertNotIn("lastReviewNote", doc)
+        self.assertIn("opublikuj nowe firestore.rules", out)
+
+
 class ConfigTests(unittest.TestCase):
     def test_missing_config_exits(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(fs.os.path, "exists", return_value=False):

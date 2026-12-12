@@ -21,7 +21,7 @@ Polecenia:
   status ID nieaktualna      zmienia status oferty (nowa, ulubiona, odrzucona, nieaktualna)
   patch ID plik.json         uzupełnia pola oferty (np. dataOgloszenia), bez ruszania reszty
   avoid "tekst"              dopisuje pozycję do listy Czego unikać (oznaczoną jako auto)
-  reviewed                   zapisuje datę ostatniego przeglądu
+  reviewed ["notka"]         zapisuje datę ostatniego przeglądu i krótką notkę dla użytkownika (widoczną w aplikacji)
 """
 import datetime
 import json
@@ -294,12 +294,27 @@ def cmd_avoid(text):
     print("dopisano")
 
 
-def cmd_reviewed():
+NOTE_MAX = 600
+
+
+def cmd_reviewed(note=None):
     now = utcnow()
-    call("PATCH", base(), {"fields": {
+    note = " ".join(str(note or "").split())[:NOTE_MAX]
+    fields_ = {
         "lastReview": to_value(now.astimezone(WARSAW).strftime("%Y-%m-%dT%H:%M")),
         "lastReviewAt": to_value(now.isoformat(timespec="seconds").replace("+00:00", "Z")),
-    }}, params=[("updateMask.fieldPaths", "lastReview"), ("updateMask.fieldPaths", "lastReviewAt")])
+        "lastReviewNote": to_value(note),
+    }
+    try:
+        call("PATCH", base(), {"fields": fields_}, params=[("updateMask.fieldPaths", k) for k in fields_])
+    except SystemExit as e:
+        if "HTTP 403" not in str(e):
+            raise
+        # Starsze reguły bazy bez pola lastReviewNote: zapisz przynajmniej koniec przeglądu,
+        # inaczej aplikacja pokazuje "Trwa wyszukiwanie", a zlecenie wraca co godzinę.
+        del fields_["lastReviewNote"]
+        call("PATCH", base(), {"fields": fields_}, params=[("updateMask.fieldPaths", k) for k in fields_])
+        print("uwaga: reguły bazy nie pozwalają zapisać notki (opublikuj nowe firestore.rules); zapisano tylko datę")
     print("zapisano datę przeglądu")
 
 

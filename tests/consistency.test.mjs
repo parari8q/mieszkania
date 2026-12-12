@@ -56,6 +56,7 @@ test("reguły pozwalają zapisać każde pole wyszukiwarki i profilu, które zap
   ]);
   // pomocnik zapisuje tylko dokument profilu
   for (const m of py.matchAll(/"updateMask\.fieldPaths", "([\w.]+)"/g)) profileWritten.add(m[1].split(".")[0]);
+  for (const m of py.matchAll(/"(\w+)": to_value\(/g)) profileWritten.add(m[1]);
   assert.ok(spaceWritten.has("name"), "nie znaleziono zapisów wyszukiwarki");
   assert.ok(["name", "criteria", "archived", "lastReview"].every((k) => profileWritten.has(k)), "nie znaleziono zapisów profilu");
   for (const k of spaceWritten) assert.ok(spaceAllowed.includes(k), `reguły wyszukiwarki nie pozwalają na pole ${k}`);
