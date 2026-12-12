@@ -12,6 +12,8 @@ Wszystkie polecenia poza "profiles" działają na jednym profilu: --profile ID a
 Gdy jest tylko jeden profil, można go nie podawać.
 
 Polecenia:
+  due                        wypisuje profile, które trzeba teraz przeszukać (kliknięte "Wyszukaj" albo pora z harmonogramu)
+  start                      zaznacza, że przegląd profilu właśnie ruszył (strona pokazuje "Trwa wyszukiwanie")
   profiles                   wypisuje aktywne profile: id, nazwa, tryb (wynajem/kupno)
   space                      wypisuje profil (nazwa, kryteria, ostatni przegląd) jako JSON
   offers                     wypisuje wszystkie oferty jako JSON
@@ -23,6 +25,7 @@ Polecenia:
 """
 import datetime
 import json
+from zoneinfo import ZoneInfo
 import os
 import ssl
 import sys
@@ -31,6 +34,8 @@ import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+WARSAW = ZoneInfo("Europe/Warsaw")
+SCHEDULE_HOURS = range(7, 23)  # tak samo jak SCHEDULE_HOURS w logic.js
 
 
 def load_config():
@@ -148,6 +153,62 @@ def unfields(doc):
 
 
 # --- polecenia ---
+def utcnow():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def parse_ts(value):
+    """ISO z "Z" albo przesunięciem; czas bez strefy (stare lastReview) traktujemy jako polski. Błąd → None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        t = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=WARSAW)
+
+
+def due_reason(profile, now):
+    """Dlaczego profil trzeba teraz przeszukać: "zlecone", "harmonogram" albo None."""
+    done = parse_ts(profile.get("lastReviewAt")) or parse_ts(profile.get("lastReview"))
+    started = parse_ts(profile.get("searchStartedAt"))
+    requested = parse_ts(profile.get("searchRequestedAt"))
+    # przegląd tego profilu właśnie trwa (inne uruchomienie)
+    if started and (not done or started > done) and now - started < datetime.timedelta(minutes=50):
+        return None
+    if requested and (not done or requested > done):
+        return "zlecone"
+    sched = (profile.get("criteria") or {}).get("schedule") or {"enabled": True, "days": [1, 2, 3, 4, 5, 6, 7], "hour": 15}
+    if sched.get("enabled") is False:
+        return None
+    local = now.astimezone(WARSAW)
+    hour = sched.get("hour", 15)
+    days = sched.get("days", [1, 2, 3, 4, 5, 6, 7])
+    if local.isoweekday() not in days or hour not in SCHEDULE_HOURS or local.hour < hour:
+        return None
+    slot = local.replace(hour=hour, minute=0, second=0, microsecond=0)
+    if done and done >= slot:
+        return None
+    return "harmonogram"
+
+
+def cmd_due():
+    now = utcnow()
+    out = []
+    for p in list_profiles():
+        reason = due_reason(p, now)
+        if reason:
+            out.append({"id": p["id"], "name": p.get("name", ""), "mode": (p.get("criteria") or {}).get("mode", "wynajem"),
+                        "reason": reason})
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+
+
+def cmd_start():
+    call("PATCH", base(), {"fields": {"searchStartedAt": to_value(utcnow().isoformat(timespec="seconds").replace("+00:00", "Z"))}},
+         params=[("updateMask.fieldPaths", "searchStartedAt")])
+    print("zaznaczono start przeglądu")
+
+
 def cmd_profiles():
     out = [{"id": p["id"], "name": p.get("name", ""), "mode": (p.get("criteria") or {}).get("mode", "wynajem"),
             "lastReview": p.get("lastReview")} for p in list_profiles()]
@@ -234,8 +295,11 @@ def cmd_avoid(text):
 
 
 def cmd_reviewed():
-    call("PATCH", base(), {"fields": {"lastReview": to_value(datetime.datetime.now().isoformat(timespec="minutes"))}},
-         params=[("updateMask.fieldPaths", "lastReview")])
+    now = utcnow()
+    call("PATCH", base(), {"fields": {
+        "lastReview": to_value(now.astimezone(WARSAW).strftime("%Y-%m-%dT%H:%M")),
+        "lastReviewAt": to_value(now.isoformat(timespec="seconds").replace("+00:00", "Z")),
+    }}, params=[("updateMask.fieldPaths", "lastReview"), ("updateMask.fieldPaths", "lastReviewAt")])
     print("zapisano datę przeglądu")
 
 
@@ -254,7 +318,7 @@ def main():
     if profile:
         CFG["PROFILE_ID"] = profile
     cmd, args = argv[0], argv[1:]
-    table = {"profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
+    table = {"due": cmd_due, "start": cmd_start, "profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
              "patch": cmd_patch, "avoid": cmd_avoid, "reviewed": cmd_reviewed}
     if cmd not in table:
         sys.exit(__doc__)

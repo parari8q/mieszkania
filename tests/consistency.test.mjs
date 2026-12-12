@@ -135,3 +135,12 @@ test("konfiguracja Firebase ma wszystkie pola", () => {
 test("identyfikator wyszukiwarki nie jest zapisany w repozytorium", () => {
   assert.ok(read(".gitignore").includes("agent/config.json"));
 });
+
+test("godziny harmonogramu są takie same w aplikacji i pomocniku", async () => {
+  const { SCHEDULE_HOURS } = await import("../logic.js");
+  const m = py.match(/SCHEDULE_HOURS = range\((\d+), (\d+)\)/);
+  assert.ok(m, "brak SCHEDULE_HOURS w pomocniku");
+  const pyHours = Array.from({ length: Number(m[2]) - Number(m[1]) }, (_, i) => Number(m[1]) + i);
+  assert.deepEqual(pyHours, SCHEDULE_HOURS);
+  assert.ok(guide.includes("agent/firestore.py due") && guide.includes("--profile ID start"));
+});

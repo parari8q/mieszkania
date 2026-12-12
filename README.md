@@ -30,12 +30,14 @@ Klucz `apiKey` z Firebase nie jest hasłem: jest widoczny w każdej stronie korz
 2. Adres zmieni się na `...?s=xxxxxxxxxxxx`. Ten pełny link wyślij osobie, dla której szukasz.
 3. Ustawcie kryteria w zakładce *Kryteria*.
 
-### 4. Codzienny przegląd
-Przegląd robi zaplanowane zadanie w Claude. Potrzebuje:
+### 4. Przegląd ofert (harmonogram i przycisk „Wyszukaj teraz”)
+Harmonogram (dni i godzina) ustawia się osobno dla każdego profilu w zakładce *Kryteria*, a przycisk *Wyszukaj teraz* jest w zakładce *Oferty*. Samo wyszukiwanie robi zaplanowane zadanie w Claude, które zagląda do bazy co godzinę między 7 a 22 (`CRON_TZ=Europe/Warsaw 7 7-22 * * *`). Jeśli w którymś profilu kliknięto *Wyszukaj* albo wypadła jego pora z harmonogramu (`agent/firestore.py due`), przeszukuje ten profil; w przeciwnym razie kończy od razu. Kliknięcie ruszy więc najpóźniej w ciągu godziny.
+
+Zadanie potrzebuje:
 - dostępu sieciowego do `firestore.googleapis.com` (Claude: Settings → Capabilities → dozwolone domeny),
 - identyfikatora projektu Firebase, klucza `apiKey` i identyfikatora `s` z linku.
 
-Zadanie co dzień klonuje to repozytorium, czyta `agent/PRZEGLAD.md` i wykonuje kroki, zapisując oferty przez `agent/firestore.py`.
+Każde uruchomienie klonuje to repozytorium, czyta `agent/PRZEGLAD.md` i wykonuje kroki, zapisując oferty przez `agent/firestore.py`.
 
 ## Testy
 Uruchamiają się automatycznie na GitHubie przy każdym wypchnięciu kodu (zakładka *Actions*). Lokalnie:

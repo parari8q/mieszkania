@@ -231,6 +231,87 @@ class ProfileTests(Base):
         self.assertEqual(fs.CFG["PROFILE_ID"], "ania12345678")
 
 
+def utc(s):
+    return fs.datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+
+
+class DueTests(unittest.TestCase):
+    """Kiedy przegląd ma przeszukać profil. Sobota 12.12.2026, w Warszawie UTC+1."""
+    ALL = [1, 2, 3, 4, 5, 6, 7]
+
+    def p(self, **kw):
+        crit = {"schedule": kw.pop("schedule", {"enabled": True, "days": self.ALL, "hour": 15})}
+        return {"criteria": crit, **kw}
+
+    def test_schedule_before_and_after_hour(self):
+        self.assertIsNone(fs.due_reason(self.p(), utc("2026-12-12T13:07:00Z")))          # 14:07
+        self.assertEqual(fs.due_reason(self.p(), utc("2026-12-12T14:07:00Z")), "harmonogram")  # 15:07
+        self.assertEqual(fs.due_reason(self.p(), utc("2026-12-12T20:07:00Z")), "harmonogram")  # spóźnione: nadal dziś
+
+    def test_schedule_done_today_is_not_repeated(self):
+        prof = self.p(lastReviewAt="2026-12-12T14:20:00Z")
+        self.assertIsNone(fs.due_reason(prof, utc("2026-12-12T16:07:00Z")))
+        # przegląd przed dzisiejszą porą (rano, po kliknięciu) nie zastępuje harmonogramu
+        prof = self.p(lastReviewAt="2026-12-12T08:20:00Z")
+        self.assertEqual(fs.due_reason(prof, utc("2026-12-12T14:07:00Z")), "harmonogram")
+
+    def test_schedule_days_and_disabled(self):
+        self.assertIsNone(fs.due_reason(self.p(schedule={"days": [1, 4], "hour": 15}), utc("2026-12-12T14:07:00Z")))
+        self.assertEqual(fs.due_reason(self.p(schedule={"days": [6], "hour": 9}), utc("2026-12-12T14:07:00Z")), "harmonogram")
+        self.assertIsNone(fs.due_reason(self.p(schedule={"enabled": False, "days": self.ALL, "hour": 9}), utc("2026-12-12T14:07:00Z")))
+        self.assertIsNone(fs.due_reason(self.p(schedule={"days": self.ALL, "hour": 3}), utc("2026-12-12T14:07:00Z")))
+
+    def test_summer_time(self):
+        # lipiec: UTC+2, godzina 15 w Warszawie to 13 UTC
+        prof = self.p(schedule={"days": self.ALL, "hour": 15})
+        self.assertIsNone(fs.due_reason(prof, utc("2027-07-05T12:07:00Z")))
+        self.assertEqual(fs.due_reason(prof, utc("2027-07-05T13:07:00Z")), "harmonogram")
+
+    def test_request_wins_and_is_cleared_by_review(self):
+        now = utc("2026-12-12T09:07:00Z")  # 10:07, przed porą harmonogramu
+        self.assertEqual(fs.due_reason(self.p(searchRequestedAt="2026-12-12T08:50:00Z"), now), "zlecone")
+        done = self.p(searchRequestedAt="2026-12-12T08:50:00Z", lastReviewAt="2026-12-12T09:05:00Z")
+        self.assertIsNone(fs.due_reason(done, now))
+
+    def test_running_review_is_not_started_twice(self):
+        prof = self.p(searchRequestedAt="2026-12-12T08:50:00Z", searchStartedAt="2026-12-12T09:00:00Z")
+        self.assertIsNone(fs.due_reason(prof, utc("2026-12-12T09:30:00Z")))
+        # zawieszony przegląd (ponad 50 minut) nie blokuje na zawsze
+        self.assertEqual(fs.due_reason(prof, utc("2026-12-12T10:07:00Z")), "zlecone")
+
+    def test_old_local_last_review_format(self):
+        # stare lastReview bez strefy = czas polski; 15:20 w Warszawie = 14:20 UTC
+        prof = self.p(lastReview="2026-12-12T15:20")
+        self.assertIsNone(fs.due_reason(prof, utc("2026-12-12T15:07:00Z")))
+        self.assertIsNone(fs.parse_ts("zła data"))
+
+    def test_missing_schedule_uses_default(self):
+        self.assertEqual(fs.due_reason({"criteria": {}}, utc("2026-12-12T14:07:00Z")), "harmonogram")
+
+
+class DueCommandTests(Base):
+    def test_due_start_reviewed_cycle(self):
+        now = utc("2026-12-12T09:07:00Z")
+        self.fake.docs[ROOT_SPACE + "/profiles/kuba12345678"] = fs.fields({"name": "Kuba", "createdAt": "2026-12-05",
+            "criteria": {"mode": "kupno", "schedule": {"enabled": True, "days": [1, 2, 3, 4, 5, 6, 7], "hour": 15}},
+            "searchRequestedAt": "2026-12-12T08:55:00Z"})
+        with mock.patch.object(fs, "utcnow", return_value=now):
+            due = json.loads(self.run_cmd(fs.cmd_due))
+            self.assertEqual(due, [{"id": "kuba12345678", "name": "Kuba", "mode": "kupno", "reason": "zlecone"}])
+            fs.CFG["PROFILE_ID"] = "kuba12345678"
+            self.run_cmd(fs.cmd_start)
+            kuba = fs.unfields({"fields": self.fake.docs[ROOT_SPACE + "/profiles/kuba12345678"]})
+            self.assertEqual(kuba["searchStartedAt"], "2026-12-12T09:07:00Z")
+            self.assertEqual(json.loads(self.run_cmd(fs.cmd_due)), [], "trwający przegląd nie jest zlecany drugi raz")
+        with mock.patch.object(fs, "utcnow", return_value=utc("2026-12-12T09:15:00Z")):
+            self.run_cmd(fs.cmd_reviewed)
+            kuba = fs.unfields({"fields": self.fake.docs[ROOT_SPACE + "/profiles/kuba12345678"]})
+            self.assertEqual(kuba["lastReviewAt"], "2026-12-12T09:15:00Z")
+            self.assertEqual(kuba["lastReview"], "2026-12-12T10:15", "czas polski do wyświetlania")
+            self.assertEqual(kuba["name"], "Kuba")
+            self.assertEqual(json.loads(self.run_cmd(fs.cmd_due)), [])
+
+
 class ConfigTests(unittest.TestCase):
     def test_missing_config_exits(self):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(fs.os.path, "exists", return_value=False):

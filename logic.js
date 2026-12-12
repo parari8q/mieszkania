@@ -24,7 +24,8 @@ export function defaultCriteria(mode = "wynajem") {
     buy: { maxPrice: 750000, exceptionMax: 800000, maxPerM2: 0, market: "oba", condition: "do zamieszkania", mortgage: true },
     avoid: [],
     notes: "",
-    perDay: 10
+    perDay: 10,
+    schedule: defaultSchedule()
   };
 }
 
@@ -38,7 +39,8 @@ export function mergeDefaults(c) {
     districts: { ...(c?.districts || {}) },
     avoid: Array.isArray(c?.avoid) ? c.avoid : [],
     rent: { ...d.rent, ...(c?.rent || {}) },
-    buy: { ...d.buy, ...(c?.buy || {}) }
+    buy: { ...d.buy, ...(c?.buy || {}) },
+    schedule: normalizeSchedule(c?.schedule)
   };
 }
 
@@ -172,3 +174,74 @@ export function profileNameError(name, list) {
 }
 
 export const isValidProfileId = (id) => typeof id === "string" && /^[a-z0-9]{8,40}$/.test(id);
+
+
+/* ---------- harmonogram i wyszukiwanie ---------- */
+// Zaplanowane zadanie w Claude zagląda do bazy co godzinę w tych godzinach (czas polski, ok. 7 minut po pełnej).
+export const SCHEDULE_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+export const WEEKDAYS = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"]; // 1..7 jak ISO
+const TZ = "Europe/Warsaw";
+
+export function defaultSchedule() {
+  return { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], hour: 15 };
+}
+
+export function normalizeSchedule(s) {
+  const d = defaultSchedule();
+  if (!s || typeof s !== "object") return d;
+  const days = Array.isArray(s.days) ? [...new Set(s.days.map(Number).filter((x) => x >= 1 && x <= 7))].sort() : d.days;
+  const hour = SCHEDULE_HOURS.includes(Number(s.hour)) ? Number(s.hour) : d.hour;
+  return { enabled: s.enabled !== false, days, hour };
+}
+
+/** Dzień tygodnia (1 = poniedziałek) i godzina w czasie polskim. */
+export function warsawParts(date) {
+  const f = new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", hour: "numeric", hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit" });
+  const p = Object.fromEntries(f.formatToParts(date).map((x) => [x.type, x.value]));
+  const wd = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(p.weekday) + 1;
+  return { weekday: wd, hour: Number(p.hour), date: `${p.year}-${p.month}-${p.day}` };
+}
+
+/** Najbliższy termin z harmonogramu (pełna godzina czasu polskiego) albo null. */
+export function nextRun(schedule, now = new Date()) {
+  const s = normalizeSchedule(schedule);
+  if (!s.enabled || !s.days.length) return null;
+  const t = new Date(now.getTime());
+  t.setUTCMinutes(0, 0, 0);
+  for (let i = 0; i < 24 * 8; i++) {
+    t.setTime(t.getTime() + 3600e3);
+    const p = warsawParts(t);
+    if (p.hour === s.hour && s.days.includes(p.weekday)) return { at: new Date(t), weekday: p.weekday, hour: p.hour, date: p.date };
+  }
+  return null;
+}
+
+/** Krótki opis terminu, np. "dziś o 15:00", "jutro o 9:00", "pn 14.12 o 15:00". */
+export function describeRun(run, now = new Date()) {
+  if (!run) return null;
+  const today = warsawParts(now).date;
+  const tomorrow = warsawParts(new Date(now.getTime() + 24 * 3600e3)).date;
+  const [, m, d] = run.date.split("-");
+  const day = run.date === today ? "dziś" : run.date === tomorrow ? "jutro" : `${WEEKDAYS[run.weekday - 1].toLowerCase()} ${d}.${m}`;
+  return `${day} o ${run.hour}:00`;
+}
+
+const ts = (v) => { const t = Date.parse(v || ""); return Number.isNaN(t) ? 0 : t; };
+
+/**
+ * Stan ręcznego wyszukiwania profilu:
+ *  "requested" – kliknięto Wyszukaj, przegląd jeszcze nie ruszył,
+ *  "running"   – przegląd trwa (zaczął się w ciągu ostatnich 90 minut),
+ *  "idle"      – nic nie czeka.
+ */
+export function searchState(profile, now = new Date()) {
+  const done = ts(profile?.lastReviewAt);
+  const started = ts(profile?.searchStartedAt);
+  const requested = ts(profile?.searchRequestedAt);
+  if (started > done && now.getTime() - started < 90 * 60e3) return { kind: "running", since: new Date(started) };
+  if (requested > done && requested > started) return { kind: "requested", since: new Date(requested) };
+  return { kind: "idle" };
+}
+
+/** Czy profil był już kiedykolwiek przeszukany. */
+export const everReviewed = (profile) => Boolean(profile?.lastReviewAt || profile?.lastReview);

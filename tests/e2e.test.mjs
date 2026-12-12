@@ -291,7 +291,10 @@ test("oceny jednego profilu nie zmieniają ofert drugiego", async () => {
   await offers(page).first().getByRole("button", { name: /Podoba mi się/ }).click();
   assert.match(await statusTab(page, "Ulubione").textContent(), /\(1\)/);
   await profileChip(page, "Kuba").click();
-  assert.doesNotMatch(await statusTab(page, "Ulubione").textContent(), /\(/);
+  await page.locator(".first-search").waitFor();
+  assert.equal(await offers(page).count(), 0);
+  await profileChip(page, "Profil 1").click();
+  assert.match(await statusTab(page, "Ulubione").textContent(), /\(1\)/);
   await page.context().close();
 });
 
@@ -360,5 +363,63 @@ test("telefon: pasek profili nie rozpycha strony", async () => {
   await page.locator('.tab[data-view="offers"]').click();
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   assert.ok(overflow <= 0, `strona wystaje o ${overflow}px`);
+  await page.context().close();
+});
+
+/* ---------- wyszukiwanie i harmonogram ---------- */
+test("nowy profil: duży przycisk pierwszego wyszukiwania, zlecenie zostaje po odświeżeniu", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await addProfile(page, "Kuba");
+  await page.locator('.tab[data-view="offers"]').click();
+  const card = page.locator(".first-search");
+  await card.waitFor();
+  assert.match(await card.textContent(), /Pierwsze wyszukiwanie/);
+  await card.getByRole("button", { name: "Wyszukaj pierwsze oferty" }).click();
+  await page.waitForFunction(() => /Zlecono o \d{2}:\d{2}/.test(document.querySelector(".first-search")?.textContent || ""));
+  assert.ok(await card.getByRole("button", { name: "Zlecono" }).isDisabled());
+  await page.reload();
+  await page.locator(".first-search").waitFor();
+  assert.ok(await page.getByRole("button", { name: "Zlecono" }).isDisabled());
+  // „Sprawdź kryteria” prowadzi do harmonogramu
+  await page.getByRole("button", { name: "Sprawdź kryteria" }).click();
+  await page.locator("#schedule").waitFor();
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("profil z ofertami: pasek z przyciskiem Wyszukaj teraz i następnym terminem", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  const bar = page.locator(".search-bar");
+  assert.match(await bar.textContent(), /Następne automatycznie: (dziś|jutro) o 15:00/);
+  await bar.getByRole("button", { name: "Wyszukaj teraz" }).click();
+  await page.waitForFunction(() => document.querySelector(".search-bar")?.classList.contains("busy"));
+  assert.match(await bar.textContent(), /Zlecono o/);
+  await page.context().close();
+});
+
+test("harmonogram: dni, godzina i wyłączenie zapisują się w kryteriach profilu", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await page.locator(".search-bar").getByRole("button", { name: "Harmonogram" }).click();
+  const card = page.locator("#schedule");
+  for (const d of ["Wt", "Śr", "Pt", "So", "Nd"]) await card.locator(".chip.day", { hasText: d }).click();
+  await card.getByLabel("Godzina wyszukiwania").selectOption("9");
+  assert.match(await card.locator(".section-head .hint").textContent(), /Następne wyszukiwanie: .* o 9:00/);
+  assert.match(await card.locator(".section-head .hint").textContent(), /(pn|cz|jutro|dziś)/);
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  await page.reload();
+  await page.locator('.tab[data-view="criteria"]').click();
+  const on = await page.locator("#schedule .chip.day.want").allTextContents();
+  assert.deepEqual(on, ["Pn", "Cz"]);
+  assert.equal(await page.locator("#schedule").getByLabel("Godzina wyszukiwania").inputValue(), "9");
+  // wyłączenie automatu
+  await page.locator("#schedule .toggle-row input").uncheck();
+  assert.ok(await page.locator("#schedule .schedule-body").isHidden());
+  await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
+  await page.locator('.tab[data-view="offers"]').click();
+  assert.match(await page.locator(".search-bar").textContent(), /Automatyczne wyszukiwanie jest wyłączone/);
+  assert.deepEqual(page.errors, []);
   await page.context().close();
 });

@@ -22,7 +22,7 @@ service cloud.firestore {
       match /profiles/{profileId} {
         allow read: if spaceId.size() >= 12;
         allow create, update: if spaceId.size() >= 12 && profileId.size() >= 8
-          && request.resource.data.keys().hasOnly(['name', 'criteria', 'createdAt', 'criteriaUpdatedAt', 'lastReview', 'archived'])
+          && request.resource.data.keys().hasOnly(['name', 'criteria', 'createdAt', 'criteriaUpdatedAt', 'lastReview', 'lastReviewAt', 'archived', 'searchRequestedAt', 'searchStartedAt'])
           && request.resource.data.name is string && request.resource.data.name.size() <= 30;
         allow delete: if false;
 

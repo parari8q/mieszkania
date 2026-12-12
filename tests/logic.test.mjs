@@ -167,3 +167,46 @@ test("prawdziwy plik firebase-config.js z repozytorium daje się odczytać", asy
   const cfg = parseFirebaseConfig(readFileSync(new URL("../firebase-config.js", import.meta.url), "utf8"));
   assert.ok(cfg.apiKey && cfg.projectId, "brak apiKey albo projectId");
 });
+
+/* ---------- harmonogram ---------- */
+import { normalizeSchedule, nextRun, describeRun, searchState, warsawParts, SCHEDULE_HOURS, everReviewed } from "../logic.js";
+
+test("harmonogram: domyślny w kryteriach i porządkowanie złych danych", () => {
+  assert.deepEqual(defaultCriteria().schedule, { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], hour: 15 });
+  assert.deepEqual(mergeDefaults({}).schedule.hour, 15);
+  assert.deepEqual(normalizeSchedule({ enabled: false, days: [3, 3, 9, "1", 0], hour: 3 }), { enabled: false, days: [1, 3], hour: 15 });
+  assert.deepEqual(normalizeSchedule({ days: [], hour: 22 }), { enabled: true, days: [], hour: 22 });
+  assert.ok(SCHEDULE_HOURS.includes(7) && SCHEDULE_HOURS.includes(22) && !SCHEDULE_HOURS.includes(23));
+});
+
+test("harmonogram: czas polski także zimą i latem", () => {
+  assert.deepEqual(warsawParts(new Date("2026-12-12T11:50:00Z")), { weekday: 6, hour: 12, date: "2026-12-12" }); // UTC+1
+  assert.deepEqual(warsawParts(new Date("2027-07-05T13:00:00Z")), { weekday: 1, hour: 15, date: "2027-07-05" }); // UTC+2
+});
+
+test("harmonogram: najbliższy termin i jego opis", () => {
+  const sat = new Date("2026-12-12T11:50:00Z"); // sobota 12:50 w Warszawie
+  const all = [1, 2, 3, 4, 5, 6, 7];
+  assert.equal(describeRun(nextRun({ hour: 15, days: all }, sat), sat), "dziś o 15:00");
+  assert.equal(describeRun(nextRun({ hour: 12, days: all }, sat), sat), "jutro o 12:00");
+  assert.equal(describeRun(nextRun({ hour: 9, days: [1] }, sat), sat), "pn 14.12 o 9:00");
+  assert.equal(describeRun(nextRun({ hour: 12, days: [6] }, sat), sat), "so 19.12 o 12:00");
+  assert.equal(nextRun({ hour: 15, days: all }, sat).at.toISOString(), "2026-12-12T14:00:00.000Z");
+  assert.equal(nextRun({ enabled: false, hour: 15, days: all }, sat), null);
+  assert.equal(nextRun({ hour: 15, days: [] }, sat), null);
+  assert.equal(describeRun(null), null);
+});
+
+test("stan wyszukiwania: zlecone, trwa, zakończone, zawieszone", () => {
+  const now = new Date("2026-12-12T12:00:00Z");
+  assert.equal(searchState({}, now).kind, "idle");
+  assert.equal(searchState({ searchRequestedAt: "2026-12-12T11:50:00Z" }, now).kind, "requested");
+  assert.equal(searchState({ searchRequestedAt: "2026-12-12T11:50:00Z", searchStartedAt: "2026-12-12T11:55:00Z" }, now).kind, "running");
+  assert.equal(searchState({ searchRequestedAt: "2026-12-12T11:50:00Z", searchStartedAt: "2026-12-12T11:55:00Z", lastReviewAt: "2026-12-12T11:59:00Z" }, now).kind, "idle");
+  // przegląd zaczął się 3 godziny temu i nie skończył: nie pokazujemy wiecznego "trwa"
+  assert.equal(searchState({ searchStartedAt: "2026-12-12T09:00:00Z" }, now).kind, "idle");
+  // nowe kliknięcie po zakończonym przeglądzie
+  assert.equal(searchState({ lastReviewAt: "2026-12-12T10:00:00Z", searchRequestedAt: "2026-12-12T11:00:00Z" }, now).kind, "requested");
+  assert.equal(searchState({ searchRequestedAt: "zła data" }, now).kind, "idle");
+  assert.ok(everReviewed({ lastReview: "2026-12-11T15:00" }) && !everReviewed({}));
+});

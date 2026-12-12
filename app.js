@@ -4,7 +4,8 @@ import {
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
-  activeProfiles, pickProfile, profileNameError, isValidProfileId
+  activeProfiles, pickProfile, profileNameError, isValidProfileId,
+  SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts
 } from "./logic.js";
 
 /* ---------- stałe ---------- */
@@ -39,6 +40,8 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 const fmt = new Intl.NumberFormat("pl-PL");
+const clock = (d) => new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" }).format(d);
+const dateTime = (d) => new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
 const money = (v) => (v || v === 0) ? `${fmt.format(Math.round(v))} zł` : "brak danych";
 function toast(msg) {
   $toast.textContent = msg;
@@ -268,12 +271,9 @@ function renderOffers() {
   const counts = countByStatus(mine, c.mode);
   const list = sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode);
 
-  const lastAdded = (state.profile.lastReview || "").replace("T", ", ") || mine.map((o) => o.dodano || "").sort().pop();
-
   const head = el("div", { class: "section-head" },
     el("div", {},
-      el("h1", {}, c.mode === "kupno" ? "Oferty sprzedaży" : "Oferty wynajmu"),
-      el("p", { class: "lead" }, lastAdded ? `Ostatni przegląd: ${lastAdded}` : "Pierwsze oferty pojawią się po najbliższym przeglądzie.")
+      el("h1", {}, c.mode === "kupno" ? "Oferty sprzedaży" : "Oferty wynajmu")
     ),
     segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], c.mode, async (m) => {
       await saveProfile(spaceId, state.profileId, { criteria: { ...c, mode: m } });
@@ -303,7 +303,67 @@ function renderOffers() {
         el("h3", {}, state.status === "nowa" ? "Wszystko ocenione" : "Pusto"),
         el("p", {}, state.status === "nowa" ? "Nowe oferty pojawią się po kolejnym przeglądzie." : "Nie ma tu jeszcze żadnych ofert."));
 
-  return el("div", {}, head, stats, el("div", { class: "toolbar" }, statusSeg, sortSel), body);
+  const firstTime = !everReviewed(state.profile) && !mine.length;
+  if (firstTime) return el("div", {}, head, searchPanel(true));
+  return el("div", {}, head, searchPanel(false), stats, el("div", { class: "toolbar" }, statusSeg, sortSel), body);
+}
+
+/* ---------- wyszukiwanie: przycisk i status ---------- */
+function searchPanel(first) {
+  const now = new Date();
+  const p = state.profile;
+  const st = searchState(p, now);
+  const sched = normalizeSchedule(p.criteria.schedule);
+  const next = describeRun(nextRun(sched, now), now);
+  const h = warsawParts(now).hour;
+  const startsWhen = h >= SCHEDULE_HOURS[0] && h < SCHEDULE_HOURS[SCHEDULE_HOURS.length - 1] ? "w ciągu godziny" : `jutro około ${SCHEDULE_HOURS[0]}:10`;
+
+  const btn = el("button", {
+    class: "btn btn-primary" + (first ? "" : " btn-sm"),
+    disabled: st.kind !== "idle",
+    onclick: async () => {
+      btn.disabled = true;
+      try {
+        await saveProfile(spaceId, state.profileId, { searchRequestedAt: new Date().toISOString() });
+        toast("Zlecono wyszukiwanie");
+      } catch (e) { console.error(e); btn.disabled = false; toast("Nie udało się zlecić wyszukiwania"); }
+    }
+  }, st.kind === "requested" ? "Zlecono" : st.kind === "running" ? "Szukam…" : first ? "Wyszukaj pierwsze oferty" : "Wyszukaj teraz");
+
+  let status;
+  if (st.kind === "requested") status = `Zlecono o ${clock(st.since)}. Wyszukiwanie ruszy ${startsWhen}, a oferty pojawią się tu same.`;
+  else if (st.kind === "running") status = `Trwa wyszukiwanie (od ${clock(st.since)}). Zwykle trwa kilka minut, oferty pojawią się tu same.`;
+  else {
+    const last = p.lastReviewAt ? dateTime(new Date(p.lastReviewAt)) : (p.lastReview || "").replace("T", ", ");
+    status = [last ? `Ostatnie wyszukiwanie: ${last}.` : null,
+      next ? `Następne automatycznie: ${next}.` : "Automatyczne wyszukiwanie jest wyłączone."].filter(Boolean).join(" ");
+  }
+  const toSchedule = el("button", { class: "btn btn-sm btn-ghost", onclick: () => goTo("criteria", "schedule") }, first ? "Sprawdź kryteria" : "Harmonogram");
+
+  if (first) {
+    return el("div", { class: "card first-search" },
+      el("h2", {}, "Pierwsze wyszukiwanie"),
+      el("p", {}, st.kind === "idle"
+        ? `Ustaw kryteria profilu „${p.name || ""}”, a potem kliknij przycisk. Przegląd przejdzie przez najnowsze ogłoszenia na OLX i Otodom i dopisze tu najlepiej pasujące.`
+        : status),
+      st.kind === "idle" ? el("p", { class: "hint" }, `Wyszukiwanie ruszy ${startsWhen} (przegląd działa między ${SCHEDULE_HOURS[0]}:00 a ${SCHEDULE_HOURS[SCHEDULE_HOURS.length - 1]}:00). ${next ? "Potem automatycznie: " + next + "." : ""}`) : null,
+      el("div", { class: "first-actions" }, btn, toSchedule));
+  }
+  return el("div", { class: "search-bar" + (st.kind !== "idle" ? " busy" : "") },
+    el("span", { class: "search-status" }, st.kind !== "idle" ? el("i", { class: "pulse", "aria-hidden": "true" }) : null, status),
+    el("div", { class: "search-actions" }, toSchedule, btn));
+}
+
+function goTo(view, anchor) {
+  if (state.view === "criteria" && state.dirty && view !== "criteria") {
+    if (!window.confirm("Masz niezapisane zmiany w kryteriach. Wyjść bez zapisu?")) return;
+    state.dirty = false; state.draft = null;
+  }
+  state.view = view;
+  [...$tabs.children].forEach((t) => t.classList.toggle("is-active", t.dataset.view === view));
+  render();
+  const target = anchor && document.getElementById(anchor);
+  if (target) target.scrollIntoView({ block: "start" }); else window.scrollTo({ top: 0 });
 }
 function statBox(v, l) { return el("div", { class: "stat" }, el("b", {}, v), el("span", {}, l)); }
 
@@ -449,6 +509,41 @@ function renderCriteria() {
     segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], d.mode, (m) => { d.mode = m; markDirty(); render(); })
   );
 
+  // harmonogram
+  const sc = d.schedule = normalizeSchedule(d.schedule);
+  const nextInfo = el("span", { class: "hint" });
+  const drawNext = () => {
+    const n = describeRun(nextRun(sc));
+    nextInfo.textContent = n ? `Następne wyszukiwanie: ${n}` : "Automatyczne wyszukiwanie wyłączone";
+  };
+  const dayChips = el("div", { class: "chips" }, WEEKDAYS.map((label, i) => {
+    const day = i + 1;
+    const chip = el("span", { class: "chip day" + (sc.days.includes(day) ? " want" : ""), role: "button", tabindex: "0", "aria-pressed": String(sc.days.includes(day)) }, label);
+    const flip = () => {
+      sc.days = sc.days.includes(day) ? sc.days.filter((x) => x !== day) : [...sc.days, day].sort();
+      chip.classList.toggle("want", sc.days.includes(day));
+      chip.setAttribute("aria-pressed", String(sc.days.includes(day)));
+      drawNext(); markDirty();
+    };
+    chip.addEventListener("click", flip);
+    chip.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); flip(); } });
+    return chip;
+  }));
+  const hourSel = el("select", { class: "input", "aria-label": "Godzina wyszukiwania" },
+    SCHEDULE_HOURS.map((hh) => el("option", { value: hh, selected: sc.hour === hh }, `${hh}:00`)));
+  hourSel.addEventListener("change", () => { sc.hour = Number(hourSel.value); drawNext(); markDirty(); });
+  const scheduleBody = el("div", { class: "schedule-body", hidden: !sc.enabled },
+    el("div", { class: "grid" },
+      field("Dni", null, dayChips),
+      field("Godzina", "czas polski", hourSel)));
+  const enabledToggle = toggleRow("Automatyczne wyszukiwanie", "przegląd sam szuka nowych ofert w wybrane dni", sc, "enabled");
+  enabledToggle.querySelector("input").addEventListener("change", () => { scheduleBody.hidden = !sc.enabled; drawNext(); });
+  drawNext();
+  const scheduleCard = el("div", { class: "card section", id: "schedule" },
+    el("div", { class: "section-head" }, el("h2", {}, "Harmonogram"), nextInfo),
+    enabledToggle, scheduleBody,
+    el("p", { class: "hint", style: "margin:12px 0 0" }, "Niezależnie od harmonogramu możesz w każdej chwili kliknąć „Wyszukaj teraz” w zakładce Oferty."));
+
   // budżet
   const budget = isBuy
     ? el("div", { class: "grid grid-3" },
@@ -549,7 +644,7 @@ function renderCriteria() {
 
   return el("div", {},
     el("div", { class: "section-head" }, el("div", {}, el("h1", {}, "Kryteria: " + (state.profile.name || "")), el("p", { class: "lead" }, "Każdy profil ma własne kryteria. Codzienny przegląd szuka dla każdego profilu osobno."))),
-    modeCard, budgetCard, flatCard, distCard, avoidCard, saveBar);
+    modeCard, scheduleCard, budgetCard, flatCard, distCard, avoidCard, saveBar);
 }
 
 /* ---------- jak to działa ---------- */
@@ -570,7 +665,7 @@ function renderAbout() {
     el("div", { class: "section-head" }, el("h1", {}, "Jak to działa")),
     el("div", { class: "card" },
       el("h2", {}, "Codzienny przegląd"),
-      el("p", {}, "Raz dziennie przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
+      el("p", {}, "W wybrane dni o wybranej godzinie (zakładka Kryteria, Harmonogram) albo po kliknięciu „Wyszukaj teraz” przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
       el("p", {}, "Każda osoba może mieć swój profil z własnymi kryteriami, ofertami i ocenami. Przegląd szuka dla każdego profilu osobno, a profil wybierasz na górze strony."),
       el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Dwa razy w tygodniu przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne.")
     ),
