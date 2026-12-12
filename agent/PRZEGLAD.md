@@ -37,7 +37,7 @@ Gdy wynik jest wadliwy, nie poddawaj się po pierwszej próbie:
 - **serwis nie odpowiada**: spróbuj drugiej strony wyników i WebSearch (np. `otodom wynajem mieszkanie warszawa 2 pokoje`), potem napisz to w notce.
 - **pojedyncze ogłoszenie się nie otwiera**: spróbuj raz jeszcze z `?r=1234`, potem znajdź je przez WebSearch po ID z adresu albo po tytule i ulicy. Nie odrzucaj obiecującej oferty tylko dlatego, że za pierwszym razem się nie otworzyła.
 
-Bierz pod uwagę ogłoszenia dodane lub odświeżone od poprzedniego przeglądu profilu (`lastReview`), ale nie dawniej niż ok. 30 godzin; przy pierwszym przeglądzie profilu (brak `lastReview`) do ok. 7 dni. Pomiń te, których identyfikator jest już wśród ofert (id oferty to `otodom-ID....` albo `olx-ID....`). Ta sama oferta często wisi w obu serwisach: jeśli ulica, metraż, cena i piętro się zgadzają z zapisaną ofertą, pomiń ją.
+Bierz pod uwagę ogłoszenia dodane lub odświeżone w ciągu ostatnich 48 godzin, niezależnie od tego, kiedy był poprzedni przegląd (poprzedni mógł nie otworzyć części stron); przy pierwszym przeglądzie profilu (brak `lastReview`) do ok. 7 dni. Przejrzyj obie strony wyników z każdego serwisu. Pomiń te, których identyfikator jest już wśród ofert (id oferty to `otodom-ID....` albo `olx-ID....`). Ta sama oferta często wisi w obu serwisach: jeśli ulica, metraż, cena i piętro się zgadzają z zapisaną ofertą, pomiń ją.
 
 ## 5. Ocena ofert
 Otwórz każde pasujące ogłoszenie i sprawdź kryteria:
