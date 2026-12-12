@@ -5,7 +5,7 @@ import {
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
   randomId, isValidSpaceId, parseFirebaseConfig,
   monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings,
-  normalizeVariants, matchedVariant
+  normalizeVariants, matchedVariant, parseSpaceLink
 } from "../logic.js";
 
 const NOW = new Date(2026, 11, 12, 15, 0); // 12.12.2026, czas lokalny
@@ -302,4 +302,12 @@ test("warianty: który wariant wpuścił ofertę", () => {
   assert.equal(matchedVariant({ pokoje: 3, cena: 3800 }, defaultCriteria()), null, "bez wariantów nic");
   const b = { ...defaultCriteria("kupno"), roomsMin: 2, buy: { ...defaultCriteria("kupno").buy, maxPrice: 700000, exceptionMax: 0, variants: [{ roomsMin: 3, max: 900000 }] } };
   assert.deepEqual(matchedVariant({ pokoje: 3, cena: 850000, czynsz: 700 }, b), { roomsMin: 3, max: 900000 });
+});
+
+test("link do istniejącej wyszukiwarki", () => {
+  assert.equal(parseSpaceLink("https://parari8q.github.io/mieszkania/?s=abcdefghijkm2345"), "?s=abcdefghijkm2345");
+  assert.equal(parseSpaceLink(" https://x.pl/m/?s=abcdefghijkm2345&p=profil1234 "), "?s=abcdefghijkm2345&p=profil1234");
+  assert.equal(parseSpaceLink("?s=abcdefghijkm2345&p=ZŁY"), "?s=abcdefghijkm2345", "zły profil pomijamy");
+  assert.equal(parseSpaceLink("abcdefghijkm2345"), "?s=abcdefghijkm2345", "sam identyfikator");
+  for (const bad of ["", "https://x.pl/", "?s=krotki", "javascript:alert(1)", null]) assert.equal(parseSpaceLink(bad), null);
 });
