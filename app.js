@@ -1,13 +1,14 @@
 import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer
-} from "./store.js?v=2026121301";
+} from "./store.js?v=2026121302";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId, parseSpaceLink,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
-  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings, matchedVariant, MAX_VARIANTS
-} from "./logic.js?v=2026121301";
+  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings,
+  strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES
+} from "./logic.js?v=2026121302";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
@@ -69,6 +70,8 @@ const state = {
   view: "offers",
   status: "nowa",
   sort: "newest",
+  strategy: "all",  // filtr ofert po strategii
+  strategyEdit: "main", // strategia edytowana w kryteriach
   draft: null,      // edytowane kryteria
   dirty: false,
   openOpinion: null
@@ -342,7 +345,9 @@ function stepCard(n, t, d) {
 /* ---------- oferty ---------- */
 function renderOffers() {
   const c = state.profile.criteria;
-  const mine = state.offers;
+  const strats = strategiesOf(c);
+  if (state.strategy !== "all" && !strats.some((x) => x.id === state.strategy)) state.strategy = "all";
+  const mine = state.strategy === "all" ? state.offers : state.offers.filter((o) => offerStrategies(o, c).includes(state.strategy));
   const counts = countByStatus(mine, c.mode);
   // to samo mieszkanie z kilku portali lub od kilku agentów pokazujemy jako jedną kartę
   const groups = groupDuplicates(sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode));
@@ -381,7 +386,11 @@ function renderOffers() {
 
   const firstTime = !everReviewed(state.profile) && !mine.length;
   if (firstTime) return el("div", {}, head, searchPanel(true));
-  return el("div", {}, head, searchPanel(false), stats, el("div", { class: "toolbar" }, statusSeg, sortSel), body);
+  const strategySel = strats.length > 1
+    ? el("select", { class: "input", "aria-label": "Strategia", onchange: (e) => { state.strategy = e.target.value; render(); } },
+        [["all", "Wszystkie strategie"], ...strats.map((x) => [x.id, x.name])].map(([v, l]) => el("option", { value: v, selected: state.strategy === v }, l)))
+    : null;
+  return el("div", {}, head, searchPanel(false), stats, el("div", { class: "toolbar" }, statusSeg, el("div", { class: "toolbar-selects" }, strategySel, sortSel)), body);
 }
 
 /* ---------- wyszukiwanie: przycisk i status ---------- */
@@ -469,8 +478,12 @@ function offerCard(group, c) {
   facts.push(o.balkon ? el("span", { class: "fact good" }, "balkon") : el("span", { class: "fact warn" }, "bez balkonu"));
   if (isBuy && pricePerM2(o)) facts.push(el("span", { class: "fact" }, `${fmt.format(pricePerM2(o))} zł/m²`));
   if (days != null) facts.push(el("span", { class: days > 21 ? "fact good" : "fact" }, days > 21 ? `${days} dni na rynku, można negocjować` : `${days} dni na rynku`));
-  const variant = matchedVariant(o, c);
-  if (variant) facts.push(el("span", { class: "fact" }, `wariant: od ${variant.roomsMin} pok. do ${money(variant.max)}`));
+  // nazwa strategii tylko, gdy profil ma ich kilka
+  const allStrats = strategiesOf(c);
+  if (allStrats.length > 1) {
+    const ids = new Set(group.flatMap((x) => offerStrategies(x, c)));
+    facts.push(el("span", { class: "fact strategy" }, allStrats.filter((x) => ids.has(x.id)).map((x) => x.name).join(", ")));
+  }
   if (o.rokBudowy) facts.push(el("span", { class: "fact" }, `rok ${o.rokBudowy}`));
   if (o.prywatnie === true) facts.push(el("span", { class: "fact good" }, "bez pośrednika"));
   if (o.prywatnie === false) facts.push(el("span", { class: "fact" }, "biuro"));
@@ -587,6 +600,11 @@ function renderCriteria() {
   const d = state.draft;
   const markDirty = () => { state.dirty = true; saveBar.hidden = false; };
   const isBuy = d.mode === "kupno";
+  // strategie: główna to pola najwyższego poziomu, dodatkowe są w d.strategies; formularz edytuje wybraną (f)
+  if (!Array.isArray(d.strategies)) d.strategies = [];
+  const strats = strategiesOf(d);
+  if (!strats.some((x) => x.id === state.strategyEdit)) state.strategyEdit = MAIN_STRATEGY;
+  const f = state.strategyEdit === MAIN_STRATEGY ? d : d.strategies.find((x) => x.id === state.strategyEdit);
 
   const num = (obj, key, suffix, opts = {}) => {
     const inp = el("input", { class: "input", type: "number", inputmode: "numeric", min: opts.min ?? 0, step: opts.step ?? 50, value: obj[key] ?? "" });
@@ -663,54 +681,29 @@ function renderCriteria() {
   // budżet
   const budget = isBuy
     ? el("div", { class: "grid grid-3" },
-        field("Maksymalna cena", null, num(d.buy, "maxPrice", "zł", { step: 5000 })),
-        field("Ładne wyjątki do", "(opcjonalnie)", num(d.buy, "exceptionMax", "zł", { step: 5000 })),
-        field("Maks. cena za m²", "(0 = bez limitu)", num(d.buy, "maxPerM2", "zł/m²", { step: 100 })))
+        field("Maksymalna cena", null, num(f.buy, "maxPrice", "zł", { step: 5000 })),
+        field("Ładne wyjątki do", "(opcjonalnie)", num(f.buy, "exceptionMax", "zł", { step: 5000 })),
+        field("Maks. cena za m²", "(0 = bez limitu)", num(f.buy, "maxPerM2", "zł/m²", { step: 100 })))
     : el("div", { class: "grid" },
-        field("Budżet miesięczny", "łącznie z czynszem i mediami", num(d.rent, "maxTotal", "zł")),
-        field("Ładne wyjątki do", "dla wyróżniających się mieszkań", num(d.rent, "exceptionMax", "zł")));
-
-  // dodatkowe warianty: inne pokoje do innej kwoty, reszta kryteriów wspólna
-  const vTarget = isBuy ? d.buy : d.rent;
-  if (!Array.isArray(vTarget.variants)) vTarget.variants = [];
-  const variantsBox = el("div", { class: "variants" });
-  const drawVariants = () => {
-    variantsBox.replaceChildren(
-      ...vTarget.variants.map((v, i) => el("div", { class: "variant-row" },
-        el("span", { class: "variant-label" }, "Także od"),
-        stepper(v, "roomsMin", 1, 6),
-        el("span", { class: "variant-label" }, "pok. do"),
-        num(v, "max", "zł", { step: isBuy ? 5000 : 50 }),
-        el("button", { class: "btn btn-sm btn-ghost", "aria-label": "usuń wariant", onclick: () => { vTarget.variants.splice(i, 1); drawVariants(); markDirty(); } }, "×"))),
-      vTarget.variants.length < MAX_VARIANTS
-        ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => {
-            const base = isBuy ? d.buy.maxPrice : d.rent.maxTotal;
-            vTarget.variants.push({ roomsMin: Math.min(6, (d.roomsMin || 2) + 1), max: Math.round((base || 0) * 1.25 / 100) * 100 });
-            drawVariants(); markDirty();
-          } }, "+ Dodaj wariant")
-        : null);
-  };
-  drawVariants();
+        field("Budżet miesięczny", "łącznie z czynszem i mediami", num(f.rent, "maxTotal", "zł")),
+        field("Ładne wyjątki do", "dla wyróżniających się mieszkań", num(f.rent, "exceptionMax", "zł")));
 
   const budgetCard = el("div", { class: "card section" },
-    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget,
-    el("div", { class: "field", style: "margin-top:14px" },
-      el("label", {}, "Dodatkowe warianty", el("span", { class: "sub" }, ` np. większe mieszkanie za wyższą kwotę; pozostałe kryteria są wspólne`)),
-      variantsBox));
+    el("div", { class: "section-head" }, el("h2", {}, "Budżet")), budget);
 
   // mieszkanie
   const flatCard = el("div", { class: "card section" },
     el("div", { class: "section-head" }, el("h2", {}, "Mieszkanie")),
     el("div", { class: "grid" },
-      field("Liczba pokoi", "co najmniej", stepper(d, "roomsMin", 1, 6)),
-      field("Metraż", "co najmniej", rangeRow(d, "areaMin", 20, 120, 1, "m²")),
-      field("Balkon", null, select(d, "balcony", [["wymagany", "Wymagany"], ["mile", "Mile widziany"], ["obojetne", "Obojętne"]])),
+      field("Liczba pokoi", "co najmniej", stepper(f, "roomsMin", 1, 6)),
+      field("Metraż", "co najmniej", rangeRow(f, "areaMin", 20, 120, 1, "m²")),
+      field("Balkon", null, select(f, "balcony", [["wymagany", "Wymagany"], ["mile", "Mile widziany"], ["obojetne", "Obojętne"]])),
       isBuy
-        ? field("Rynek", null, select(d.buy, "market", [["oba", "Pierwotny i wtórny"], ["pierwotny", "Tylko pierwotny"], ["wtorny", "Tylko wtórny"]]))
-        : field("Wprowadzka od", null, (() => { const i = el("input", { class: "input", type: "date", value: d.rent.moveIn || "" }); i.addEventListener("input", () => { d.rent.moveIn = i.value; markDirty(); }); return i; })()),
+        ? field("Rynek", null, select(f.buy, "market", [["oba", "Pierwotny i wtórny"], ["pierwotny", "Tylko pierwotny"], ["wtorny", "Tylko wtórny"]]))
+        : field("Wprowadzka od", null, (() => { const i = el("input", { class: "input", type: "date", value: f.rent.moveIn || "" }); i.addEventListener("input", () => { f.rent.moveIn = i.value; markDirty(); }); return i; })()),
       isBuy
-        ? field("Stan", null, select(d.buy, "condition", [["do zamieszkania", "Do zamieszkania"], ["do odswiezenia", "Może być do odświeżenia"], ["do remontu", "Do remontu też"]]))
-        : field("Minimalny okres najmu", "w miesiącach", stepper(d.rent, "minMonths", 1, 36)),
+        ? field("Stan", null, select(f.buy, "condition", [["do zamieszkania", "Do zamieszkania"], ["do odswiezenia", "Może być do odświeżenia"], ["do remontu", "Do remontu też"]]))
+        : field("Minimalny okres najmu", "w miesiącach", stepper(f.rent, "minMonths", 1, 36)),
       field("Ofert dziennie", "maksymalnie", stepper(d, "perDay", 1, 20))
     ),
     el("div", { style: "margin-top:12px" },
@@ -718,18 +711,49 @@ function renderCriteria() {
       toggleRow("Bez parteru", null, d, "avoidGroundFloor"),
       toggleRow("Blisko metra", "do ok. 15 minut pieszo", d, "nearMetro"),
       toggleRow("Miejsce parkingowe", "mile widziane", d, "parking"),
-      isBuy ? toggleRow("Kredyt hipoteczny", "tylko oferty, które da się kupić na kredyt", d.buy, "mortgage") : toggleRow("Umeblowane", "odrzucaj puste mieszkania", d.rent, "furnished"),
-      isBuy ? toggleRow("Nowe w stanie deweloperskim", "mieszkania z rynku pierwotnego do wykończenia (bez podłóg, kuchni, łazienki)", d.buy, "developer") : null,
-      isBuy ? null : toggleRow("Ze zwierzęciem", "tylko oferty, gdzie zwierzęta są dozwolone", d.rent, "pets")
+      isBuy ? toggleRow("Kredyt hipoteczny", "tylko oferty, które da się kupić na kredyt", f.buy, "mortgage") : toggleRow("Umeblowane", "odrzucaj puste mieszkania", f.rent, "furnished"),
+      isBuy ? toggleRow("Nowe w stanie deweloperskim", "mieszkania z rynku pierwotnego do wykończenia (bez podłóg, kuchni, łazienki)", f.buy, "developer") : null,
+      isBuy ? null : toggleRow("Ze zwierzęciem", "tylko oferty, gdzie zwierzęta są dozwolone", f.rent, "pets")
     )
   );
 
+  // strategie
+  const stratChips = el("div", { class: "chips strategy-chips" },
+    strats.map((x) => el("button", { type: "button", class: "chip" + (x.id === state.strategyEdit ? " want" : ""), "aria-pressed": String(x.id === state.strategyEdit),
+      onclick: () => { state.strategyEdit = x.id; render(); } }, x.name)),
+    d.strategies.length < MAX_STRATEGIES
+      ? el("button", { type: "button", class: "chip chip-add", onclick: () => {
+          const st = newStrategy(f, randomId().slice(0, 8), `Strategia ${d.strategies.length + 2}`);
+          d.strategies.push(st); state.strategyEdit = st.id; markDirty(); render();
+        } }, "+ Nowa strategia")
+      : null);
+  const nameInput = el("input", { class: "input", maxlength: "30", value: state.strategyEdit === MAIN_STRATEGY ? (d.strategyName || MAIN_STRATEGY_NAME) : f.name, "aria-label": "Nazwa strategii" });
+  nameInput.addEventListener("input", () => {
+    const v = nameInput.value;
+    if (state.strategyEdit === MAIN_STRATEGY) d.strategyName = v; else f.name = v;
+    const shown = v.trim() || "…";
+    const chip = stratChips.querySelector(".chip.want"); if (chip) chip.textContent = shown;
+    if (heading) heading.textContent = "Kryteria strategii „" + shown + "”";
+    markDirty();
+  });
+  const removeBtn = state.strategyEdit === MAIN_STRATEGY ? null : el("button", { class: "btn btn-sm btn-ghost", onclick: () => {
+    if (!window.confirm(`Usunąć strategię „${f.name}”? Oferty zostaną, tylko bez tej strategii.`)) return;
+    d.strategies = d.strategies.filter((x) => x.id !== f.id); state.strategyEdit = MAIN_STRATEGY; markDirty(); render();
+  } }, "Usuń strategię");
+  const heading = strats.length > 1 ? el("h2", { class: "strategy-heading" }, "Kryteria strategii „" + (strats.find((x) => x.id === state.strategyEdit)?.name || "") + "”") : null;
+  const strategyCard = el("div", { class: "card section", id: "strategies" },
+    el("div", { class: "section-head" }, el("h2", {}, "Strategie"),
+      el("span", { class: "hint" }, "Każda ma własne kryteria mieszkania poniżej")),
+    stratChips,
+    el("div", { class: "add-tag", style: "margin-top:12px" }, nameInput, removeBtn),
+    strats.length > 1 ? el("p", { class: "hint", style: "margin:10px 0 0" }, "Przegląd dodaje ofertę, gdy pasuje do którejkolwiek strategii. Tryb, harmonogram, Czego unikać, uwagi i limit ofert dziennie są wspólne.") : null);
+
   // dzielnice
   const distChips = el("div", { class: "chips" }, DISTRICTS.map((name) => {
-    const chip = el("span", { class: "chip " + (d.districts[name] || ""), role: "button", tabindex: "0" }, name);
+    const chip = el("span", { class: "chip " + (f.districts[name] || ""), role: "button", tabindex: "0" }, name);
     const flip = () => {
-      const next = nextDistrictState(d.districts[name]);
-      if (next) d.districts[name] = next; else delete d.districts[name];
+      const next = nextDistrictState(f.districts[name]);
+      if (next) f.districts[name] = next; else delete f.districts[name];
       chip.className = "chip " + (next || "");
       markDirty();
     };
@@ -786,7 +810,9 @@ function renderCriteria() {
 
   return el("div", {},
     el("div", { class: "section-head" }, el("div", {}, el("h1", {}, "Kryteria: " + (state.profile.name || "")), el("p", { class: "lead" }, "Każdy profil ma własne kryteria. Codzienny przegląd szuka dla każdego profilu osobno."))),
-    modeCard, scheduleCard, budgetCard, flatCard, distCard, avoidCard, saveBar);
+    modeCard, scheduleCard, strategyCard,
+    heading,
+    budgetCard, flatCard, distCard, avoidCard, saveBar);
 }
 
 /* ---------- jak to działa ---------- */

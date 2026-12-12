@@ -5,7 +5,7 @@ import {
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
   randomId, isValidSpaceId, parseFirebaseConfig,
   monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings,
-  normalizeVariants, matchedVariant, parseSpaceLink
+  normalizeVariants, parseSpaceLink, strategiesOf, offerStrategies, newStrategy, normalizeStrategies
 } from "../logic.js";
 
 const NOW = new Date(2026, 11, 12, 15, 0); // 12.12.2026, czas lokalny
@@ -285,23 +285,43 @@ test("grupowanie duplikatów i linki do innych ogłoszeń", () => {
   assert.equal(counts.aktywne, 2);
 });
 
-test("warianty: czyszczenie zapisanych danych", () => {
-  assert.deepEqual(normalizeVariants(undefined), []);
-  assert.deepEqual(normalizeVariants([{ roomsMin: 3, max: 4500 }, { roomsMin: 9, max: "5000" }, { roomsMin: 2, max: 0 }, null, { max: 4000 }, { roomsMin: 1, max: 1 }]),
-    [{ roomsMin: 3, max: 4500 }, { roomsMin: 6, max: 5000 }, { roomsMin: 1, max: 4000 }]);
-  assert.deepEqual(mergeDefaults({ mode: "wynajem", rent: { variants: [{ roomsMin: 3, max: 4500 }] } }).rent.variants, [{ roomsMin: 3, max: 4500 }]);
-  assert.deepEqual(mergeDefaults({}).buy.variants, []);
+test("strategie: główna i dodatkowe z pełnymi kryteriami", () => {
+  const c = mergeDefaults({ mode: "wynajem", roomsMin: 2, districts: { Wola: "want" }, rent: { maxTotal: 3600 },
+    strategies: [{ id: "duze1234", name: " Większe ", roomsMin: 3, rent: { maxTotal: 4500 }, districts: { Mokotów: "avoid" } },
+      { id: "duze1234", name: "duplikat" }, { id: "ZŁE", name: "x" }, null] });
+  const all = strategiesOf(c);
+  assert.deepEqual(all.map((x) => [x.id, x.name]), [["main", "Główna"], ["duze1234", "Większe"]]);
+  const big = all[1];
+  assert.equal(big.roomsMin, 3);
+  assert.equal(big.rent.maxTotal, 4500);
+  assert.equal(big.rent.minMonths, 12, "brakujące pola z kryteriów głównych");
+  assert.equal(big.areaMin, c.areaMin);
+  assert.deepEqual(big.districts, { Mokotów: "avoid" });
+  assert.equal(mergeDefaults({ strategyName: "  Blisko pracy " }).strategyName, "Blisko pracy");
 });
 
-test("warianty: który wariant wpuścił ofertę", () => {
-  const c = { ...defaultCriteria(), roomsMin: 2, rent: { ...defaultCriteria().rent, maxTotal: 3600, exceptionMax: 3900, variants: [{ roomsMin: 3, max: 4500 }] } };
-  assert.equal(matchedVariant({ pokoje: 2, cena: 3000, czynsz: 500 }, c), null, "mieści się w głównych kryteriach");
-  assert.equal(matchedVariant({ pokoje: 3, cena: 3000, czynsz: 500 }, c), null, "3 pokoje w głównym budżecie to też główne kryteria");
-  assert.deepEqual(matchedVariant({ pokoje: 3, cena: 3800, czynsz: 500, media: 200 }, c), { roomsMin: 3, max: 4500 });
-  assert.equal(matchedVariant({ pokoje: 2, cena: 4000, czynsz: 300 }, c), null, "2 pokoje ponad budżet nie pasują do wariantu");
-  assert.equal(matchedVariant({ pokoje: 3, cena: 3800 }, defaultCriteria()), null, "bez wariantów nic");
-  const b = { ...defaultCriteria("kupno"), roomsMin: 2, buy: { ...defaultCriteria("kupno").buy, maxPrice: 700000, exceptionMax: 0, variants: [{ roomsMin: 3, max: 900000 }] } };
-  assert.deepEqual(matchedVariant({ pokoje: 3, cena: 850000, czynsz: 700 }, b), { roomsMin: 3, max: 900000 });
+test("strategie: kopia nie dzieli obiektów z główną", () => {
+  const c = mergeDefaults({ districts: { Wola: "want" } });
+  const st = newStrategy(c, "abcd1234", "Druga");
+  st.rent.maxTotal = 9999; st.districts.Wola = "avoid";
+  assert.equal(c.rent.maxTotal, 3600);
+  assert.equal(c.districts.Wola, "want");
+});
+
+test("strategie: stare warianty zamieniają się w strategie", () => {
+  assert.deepEqual(normalizeVariants([{ roomsMin: 3, max: 4500 }, { roomsMin: 2, max: 0 }, null]), [{ roomsMin: 3, max: 4500 }]);
+  const c = mergeDefaults({ mode: "wynajem", roomsMin: 2, rent: { maxTotal: 3600, variants: [{ roomsMin: 3, max: 4500 }] } });
+  assert.equal(c.rent.variants, undefined);
+  assert.deepEqual(c.strategies.map((x) => [x.id, x.name, x.roomsMin, x.rent.maxTotal]), [["wr34500", "Od 3 pok. do 4500 zł", 3, 4500]]);
+  assert.equal(normalizeStrategies({ strategies: Array.from({ length: 9 }, (_, i) => ({ id: "strat" + i })) }, c).length, 4, "najwyżej 4 dodatkowe");
+});
+
+test("oferta należy do strategii z pola strategie, a bez niego do głównej", () => {
+  const c = mergeDefaults({ strategies: [{ id: "duze1234", name: "Większe" }] });
+  assert.deepEqual(offerStrategies({}, c), ["main"]);
+  assert.deepEqual(offerStrategies({ strategie: ["duze1234"] }, c), ["duze1234"]);
+  assert.deepEqual(offerStrategies({ strategie: ["main", "duze1234", "usunieta"] }, c), ["main", "duze1234"]);
+  assert.deepEqual(offerStrategies({ strategie: ["usunieta"] }, c), ["main"], "usunięta strategia: oferta wraca do głównej");
 });
 
 test("link do istniejącej wyszukiwarki", () => {

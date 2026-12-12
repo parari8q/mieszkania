@@ -485,38 +485,56 @@ test("duplikaty: jedno mieszkanie z dwóch ogłoszeń to jedna karta, a decyzja 
   await page.context().close();
 });
 
-test("warianty: drugi wariant zapisuje się i oznacza oferty, które dzięki niemu przeszły", async () => {
+test("strategie: pełne kryteria pod własną nazwą i filtr ofert po strategii", async () => {
   const page = await newPage();
   await createSpace(page);
   const id = new URL(page.url()).searchParams.get("s");
-  await page.evaluate((id) => {
-    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
-    const prof = Object.values(data.spaces[id].profiles)[0];
-    prof.offers["big"] = { id: "big", mode: "wynajem", status: "nowa", dzielnica: "Wola", ulica: "Wolska 1", pokoje: 3, metraz: 60,
-      cena: 3800, czynsz: 400, media: 200, dodano: "2099-01-01" };
-    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
-  }, id);
-  await page.reload(); await page.locator(".offer").first().waitFor();
   await page.locator('.tab[data-view="criteria"]').click();
-  const box = page.locator(".variants");
-  await box.getByRole("button", { name: "+ Dodaj wariant" }).click();
-  const row = box.locator(".variant-row");
-  assert.equal(await row.count(), 1);
-  assert.equal(await row.locator(".stepper span").textContent(), "3", "domyślnie o pokój więcej");
-  await row.locator("input").fill("4500");
+  assert.equal(await page.locator(".strategy-heading").count(), 0, "z jedną strategią bez dodatkowego nagłówka");
+  await page.getByRole("button", { name: "+ Nowa strategia" }).click();
+  await page.getByLabel("Nazwa strategii").fill("Większe");
+  // ta sama karta Budżet i Mieszkanie, ale dla nowej strategii
+  await page.locator(".card", { hasText: "Budżet miesięczny" }).locator("input").first().fill("4500");
+  await page.locator(".card", { hasText: "Liczba pokoi" }).getByRole("button", { name: "więcej" }).first().click();
+  await page.locator(".chip", { hasText: "Ursynów" }).click();
+  assert.match(await page.locator(".strategy-heading").textContent(), /Większe/);
   await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
   await page.reload();
   await page.locator('.tab[data-view="criteria"]').click();
-  assert.equal(await page.locator(".variant-row input").inputValue(), "4500");
-  await page.locator('.tab[data-view="offers"]').click();
-  const big = offers(page).filter({ has: page.locator("h3", { hasText: "Wola" }) });
-  assert.match(await big.locator(".fact", { hasText: "wariant" }).textContent(), /od 3 pok\. do 4\s?500 zł/);
-  assert.equal(await page.locator(".fact", { hasText: "wariant" }).count(), 1, "oferty z głównych kryteriów bez dopisku");
-  // usunięcie wariantu
+  // główna bez zmian
+  assert.equal(await page.locator(".card", { hasText: "Budżet miesięczny" }).locator("input").first().inputValue(), "3600");
+  assert.doesNotMatch(await page.locator(".chip", { hasText: "Ursynów" }).getAttribute("class"), /want/);
+  await page.locator(".strategy-chips .chip", { hasText: "Większe" }).click();
+  assert.equal(await page.locator(".card", { hasText: "Budżet miesięczny" }).locator("input").first().inputValue(), "4500");
+  assert.equal(await page.locator(".card", { hasText: "Liczba pokoi" }).locator(".stepper span").first().textContent(), "3");
+  assert.match(await page.locator(".chip", { hasText: "Ursynów" }).getAttribute("class"), /want/);
+  const sid = await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const prof = Object.values(data.spaces[id].profiles)[0];
+    const st = prof.doc.criteria.strategies[0].id;
+    prof.offers["big"] = { id: "big", mode: "wynajem", status: "nowa", dzielnica: "Ursynów", ulica: "Puławska 1", pokoje: 3, metraz: 60,
+      cena: 3800, czynsz: 400, media: 200, dodano: "2099-01-01", strategie: [st] };
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+    return st;
+  }, id);
+  assert.ok(sid);
+  await page.reload(); await page.locator(".offer").first().waitFor();
+  assert.equal(await offers(page).count(), 4);
+  assert.match(await offers(page).first().locator(".fact.strategy").textContent(), /Większe/);
+  await page.getByLabel("Strategia").selectOption({ label: "Większe" });
+  assert.equal(await offers(page).count(), 1);
+  assert.match(await statusTab(page, "Do oceny").textContent(), /\(1\)/);
+  await page.getByLabel("Strategia").selectOption({ label: "Główna" });
+  assert.equal(await offers(page).count(), 3, "stare oferty bez strategii należą do głównej");
+  // usunięcie strategii
   await page.locator('.tab[data-view="criteria"]').click();
-  await page.getByRole("button", { name: "usuń wariant" }).click();
+  await page.locator(".strategy-chips .chip", { hasText: "Większe" }).click();
+  page.once("dialog", (d) => d.accept());
+  await page.getByRole("button", { name: "Usuń strategię" }).click();
   await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
-  assert.equal(await page.locator(".variant-row").count(), 0);
+  assert.equal(await page.locator(".strategy-chips .chip", { hasText: "Większe" }).count(), 0);
+  await page.locator('.tab[data-view="offers"]').click();
+  assert.equal(await page.getByLabel("Strategia").count(), 0, "z jedną strategią bez filtra");
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
