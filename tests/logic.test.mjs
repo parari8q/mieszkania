@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import {
   DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, modeOf,
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
-  randomId, isValidSpaceId, parseFirebaseConfig
+  randomId, isValidSpaceId, parseFirebaseConfig,
+  monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings
 } from "../logic.js";
 
 const NOW = new Date(2026, 11, 12, 15, 0); // 12.12.2026, czas lokalny
@@ -215,4 +216,70 @@ test("kupno: nowe w stanie deweloperskim domyślnie dopuszczone, zapisana warto�
   assert.equal(defaultCriteria("kupno").buy.developer, true);
   assert.equal(mergeDefaults({ mode: "kupno", buy: { maxPrice: 1 } }).buy.developer, true);
   assert.equal(mergeDefaults({ mode: "kupno", buy: { developer: false } }).buy.developer, false);
+});
+
+/* ---------- pełny koszt, historia ceny, flagi, duplikaty ---------- */
+test("pełny koszt miesięczny: najem + czynsz + media w jednej liczbie", () => {
+  const c = monthlyCost({ cena: 2700, czynsz: 800, media: 200 });
+  assert.equal(c.total, 3700);
+  assert.equal(c.known, true);
+  assert.deepEqual(c.parts.map((p) => p.label), ["najem", "czynsz", "media"]);
+  assert.equal(c.parts[2].estimate, true);
+  assert.equal(totalCost({ cena: 2700, czynsz: 800, media: 200 }, "wynajem"), 3700, "sortowanie po pełnym koszcie");
+  assert.equal(totalCost({ cena: 700000, czynsz: 600, media: 300 }, "kupno"), 700000);
+  const incl = monthlyCost({ cena: 3500, czynsz: 0, media: 0 });
+  assert.equal(incl.total, 3500); assert.equal(incl.known, true); assert.equal(incl.parts.length, 1);
+  assert.equal(monthlyCost({ cena: 3000, czynsz: 500 }).known, false, "stare oferty bez szacunku mediów");
+  assert.equal(monthlyCost({ cena: "x", media: "200" }).total, 0);
+});
+
+test("historia ceny tylko z zapisanych obserwacji", () => {
+  assert.equal(priceChange({ cena: 3000 }), null);
+  assert.equal(priceChange({ cena: 3000, historiaCen: [{ data: "2026-12-01", cena: 3000 }] }), null);
+  const ch = priceChange({ cena: 2800, historiaCen: [{ data: "2026-12-01", cena: 3000 }, { data: "2026-12-08", cena: 2800 }] });
+  assert.deepEqual([ch.first, ch.last, ch.diff, ch.since], [3000, 2800, -200, "2026-12-01"]);
+  assert.equal(priceChange({ cena: 3100, historiaCen: [{ cena: 3000 }, { cena: 3100 }] }).diff, 100);
+  assert.equal(priceChange({ cena: 3000, historiaCen: [{ cena: 3200 }, { cena: 3000 }, { cena: 3000 }] }).diff, -200);
+  assert.equal(priceChange({ cena: 3000, historiaCen: [{ cena: 3000 }, { cena: 3200 }, { cena: 3000 }] }), null, "powrót do ceny wyjściowej to brak zmiany");
+  assert.equal(priceChange({ cena: 3000, historiaCen: "zepsute" }), null);
+});
+
+test("czerwone flagi: tylko niepuste teksty, najwyżej 3", () => {
+  assert.deepEqual(flagsOf({}), []);
+  assert.deepEqual(flagsOf({ flagi: [" Za tanio o 30% ", "", 5, null, "b", "c", "d"] }), ["Za tanio o 30%", "b", "c"]);
+  assert.deepEqual(flagsOf({ flagi: "tekst" }), []);
+});
+
+test("ulica do porównań", () => {
+  assert.equal(normStreet("ul. Łódzka 12 (Targówek), Bródno"), "lodzka 12");
+  assert.equal(normStreet("Al. Jerozolimskie"), "jerozolimskie");
+  assert.equal(normStreet(null), "");
+});
+
+test("to samo mieszkanie z dwóch portali", () => {
+  const a = { id: "otodom-1", mode: "wynajem", ulica: "ul. Grochowska 12", metraz: 48, pokoje: 2, pietro: 3, cena: 3000 };
+  const b = { id: "olx-1", mode: "wynajem", ulica: "Grochowska", metraz: 48.5, pokoje: 2, cena: 3100 };
+  assert.ok(sameFlat(a, b));
+  assert.ok(!sameFlat(a, a), "oferta nie jest swoim duplikatem");
+  assert.ok(!sameFlat(a, { ...b, ulica: "Grochowska 14" }), "inny numer budynku");
+  assert.ok(!sameFlat(a, { ...b, metraz: 50 }), "inny metraż");
+  assert.ok(!sameFlat(a, { ...b, pokoje: 3 }), "inne pokoje");
+  assert.ok(!sameFlat(a, { ...b, pietro: 4 }), "inne piętro");
+  assert.ok(!sameFlat(a, { ...b, cena: 3300 }), "cena różna o ponad 5%");
+  assert.ok(!sameFlat(a, { ...b, mode: "kupno" }), "inny tryb");
+  assert.ok(!sameFlat({ ...a, ulica: "" }, { ...b, ulica: "" }), "bez ulicy nie zgadujemy");
+});
+
+test("grupowanie duplikatów i linki do innych ogłoszeń", () => {
+  const a = { id: "a", mode: "wynajem", ulica: "Grochowska 12", metraz: 48, pokoje: 2, cena: 3000, serwis: "Otodom", link: "https://otodom.pl/a",
+    takzeNa: [{ serwis: "Gratka", link: "https://gratka.pl/g" }, { serwis: "X", link: "javascript:alert(1)" }] };
+  const b = { id: "b", mode: "wynajem", ulica: "Grochowska", metraz: 48, pokoje: 2, cena: 2950, serwis: "OLX", link: "https://olx.pl/b" };
+  const c = { id: "c", mode: "wynajem", ulica: "Wolska", metraz: 48, pokoje: 2, cena: 3000, serwis: "OLX", link: "https://olx.pl/c" };
+  const g = groupDuplicates([a, c, b]);
+  assert.deepEqual(g.map((x) => x.map((o) => o.id)), [["a", "b"], ["c"]]);
+  assert.deepEqual(otherListings(g[0]), [{ serwis: "Gratka", link: "https://gratka.pl/g" }, { serwis: "OLX", link: "https://olx.pl/b" }]);
+  assert.deepEqual(otherListings([{ ...b, takzeNa: [{ serwis: "OLX", link: "https://olx.pl/b" }] }]), [], "bez powtórzenia własnego linku");
+  const counts = countByStatus([a, b, c], "wynajem");
+  assert.equal(counts.nowa, 2, "duplikat liczy się raz");
+  assert.equal(counts.aktywne, 2);
 });

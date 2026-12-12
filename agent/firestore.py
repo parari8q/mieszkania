@@ -21,6 +21,8 @@ Polecenia:
   add plik.json              dodaje nowe oferty z listy JSON; istniejących nie nadpisuje
   status ID nieaktualna      zmienia status oferty (nowa, ulubiona, odrzucona, nieaktualna)
   patch ID plik.json         uzupełnia pola oferty (np. dataOgloszenia), bez ruszania reszty
+  price ID CENA              zapisuje cenę widzianą teraz w ogłoszeniu; przy zmianie dopisuje ją do historiaCen
+  also ID SERWIS LINK        dopisuje inne ogłoszenie tego samego mieszkania (inny portal lub agent) do takzeNa
   avoid "tekst"              dopisuje pozycję do listy Czego unikać (oznaczoną jako auto)
   reviewed ["notka"]         zapisuje datę ostatniego przeglądu i krótką notkę dla użytkownika (widoczną w aplikacji)
 """
@@ -328,6 +330,49 @@ def cmd_patch(oid, path):
     print(f"{oid}: uzupełniono {', '.join(data)}")
 
 
+def get_offer(oid):
+    return unfields(call("GET", base() + "/offers/" + urllib.parse.quote(oid)))
+
+
+def today():
+    return utcnow().astimezone(WARSAW).date().isoformat()
+
+
+def cmd_price(oid, price):
+    """Historia ceny z własnych obserwacji: [{data, cena}] od najstarszej; pierwszy wpis to cena z chwili dodania."""
+    try:
+        new = int(float(str(price).replace(" ", "").replace(",", ".")))
+    except ValueError:
+        sys.exit("CENA musi być liczbą")
+    if new <= 0:
+        sys.exit("CENA musi być dodatnia")
+    o = get_offer(oid)
+    old = o.get("cena")
+    if old == new:
+        print(f"{oid}: cena bez zmian ({new})")
+        return
+    hist = [h for h in (o.get("historiaCen") or []) if isinstance(h, dict) and h.get("cena")]
+    if not hist and isinstance(old, (int, float)) and old > 0:
+        hist = [{"data": o.get("dodano") or o.get("dataOgloszenia") or "", "cena": old}]
+    hist.append({"data": today(), "cena": new})
+    patch_fields(oid, {"cena": new, "historiaCen": hist[-12:]})
+    print(f"{oid}: cena {old} -> {new}")
+
+
+def cmd_also(oid, serwis, link):
+    link = link.split("?", 1)[0].split("#", 1)[0]
+    if not link.startswith("https://"):
+        sys.exit("LINK musi zaczynać się od https://")
+    o = get_offer(oid)
+    also = [t for t in (o.get("takzeNa") or []) if isinstance(t, dict)]
+    if link == o.get("link") or any(t.get("link") == link for t in also):
+        print(f"{oid}: ten link już jest")
+        return
+    also.append({"serwis": serwis, "link": link})
+    patch_fields(oid, {"takzeNa": also[-6:]})
+    print(f"{oid}: dopisano {serwis}")
+
+
 def cmd_avoid(text):
     space = unfields(call("GET", base()))
     criteria = space.get("criteria", {})
@@ -381,7 +426,7 @@ def main():
         CFG["PROFILE_ID"] = profile
     cmd, args = argv[0], argv[1:]
     table = {"urls": cmd_urls, "due": cmd_due, "start": cmd_start, "profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
-             "patch": cmd_patch, "avoid": cmd_avoid, "reviewed": cmd_reviewed}
+             "patch": cmd_patch, "price": cmd_price, "also": cmd_also, "avoid": cmd_avoid, "reviewed": cmd_reviewed}
     if cmd not in table:
         sys.exit(__doc__)
     table[cmd](*args)

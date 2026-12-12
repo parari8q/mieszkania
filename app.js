@@ -2,10 +2,11 @@ import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer
 } from "./store.js";
 import {
-  DISTRICTS, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, countByStatus,
+  DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId,
-  SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts
+  SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
+  monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings
 } from "./logic.js";
 
 /* ---------- stałe ---------- */
@@ -43,6 +44,7 @@ const fmt = new Intl.NumberFormat("pl-PL");
 const clock = (d) => new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", hour: "2-digit", minute: "2-digit" }).format(d);
 const dateTime = (d) => new Intl.DateTimeFormat("pl-PL", { timeZone: "Europe/Warsaw", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
 const money = (v) => (v || v === 0) ? `${fmt.format(Math.round(v))} zł` : "brak danych";
+const shortDate = (d) => { const m = /^\d{4}-(\d{2})-(\d{2})/.exec(d || ""); return m ? `${Number(m[2])}.${m[1]}` : ""; };
 function toast(msg) {
   $toast.textContent = msg;
   $toast.classList.add("show");
@@ -269,7 +271,8 @@ function renderOffers() {
   const c = state.profile.criteria;
   const mine = state.offers;
   const counts = countByStatus(mine, c.mode);
-  const list = sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode);
+  // to samo mieszkanie z kilku portali lub od kilku agentów pokazujemy jako jedną kartę
+  const groups = groupDuplicates(sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode));
 
   const head = el("div", { class: "section-head" },
     el("div", {},
@@ -297,8 +300,8 @@ function renderOffers() {
       .map(([v, l]) => el("option", { value: v, selected: state.sort === v }, l))
   );
 
-  const body = list.length
-    ? el("div", { class: "offers" }, list.map((o) => offerCard(o, c)))
+  const body = groups.length
+    ? el("div", { class: "offers" }, groups.map((g) => offerCard(g, c)))
     : el("div", { class: "card empty" },
         el("h3", {}, state.status === "nowa" ? "Wszystko ocenione" : "Pusto"),
         el("p", {}, state.status === "nowa" ? "Nowe oferty pojawią się po kolejnym przeglądzie." : "Nie ma tu jeszcze żadnych ofert."));
@@ -371,12 +374,20 @@ function goTo(view, anchor) {
 }
 function statBox(v, l) { return el("div", { class: "stat" }, el("b", {}, v), el("span", {}, l)); }
 
-function offerCard(o, c) {
+/** Zmienia oferty grupy (to samo mieszkanie na kilku portalach) naraz. */
+function updateGroup(group, patch) {
+  return Promise.all(group.map((x) => updateOffer(spaceId, state.profileId, x.id, patch)));
+}
+
+function offerCard(group, c) {
+  const o = group[0];
   const status = statusOf(o);
   const isBuy = c.mode === "kupno";
   const days = daysSince(o.dataOgloszenia);
-  const tot = totalCost(o, c.mode);
   const url = safeUrl(o.link);
+  const change = priceChange(o);
+  const flags = flagsOf(o);
+  const others = otherListings(group);
 
   const facts = [];
   if (o.metraz) facts.push(el("span", { class: "fact" }, `${String(o.metraz).replace(".", ",")} m²`));
@@ -389,29 +400,47 @@ function offerCard(o, c) {
   if (o.prywatnie === true) facts.push(el("span", { class: "fact good" }, "bez pośrednika"));
   if (o.prywatnie === false) facts.push(el("span", { class: "fact" }, "biuro"));
 
+  // Pełny koszt w jednej liczbie; składniki drobnym drukiem.
+  const cost = monthlyCost(o);
+  let priceSub;
+  if (isBuy) priceSub = [el("span", {}, o.czynsz ? `cena, czynsz ${money(o.czynsz)}/mies.` : "cena")];
+  else if (cost.known) priceSub = [el("span", {}, cost.parts.length > 1
+      ? cost.parts.map((p) => `${p.label} ${p.estimate ? "ok. " : ""}${fmt.format(p.value)}`).join(" + ")
+      : "wszystko wliczone")];
+  else priceSub = [ // starsze oferty: bez szacunku mediów
+    el("span", {}, o.czynsz ? `${money(o.cena)} + czynsz ${money(o.czynsz)}` : "najem, czynsz do sprawdzenia"),
+    o.realnie ? el("span", {}, `realnie ok. ${o.realnie}`) : null];
   const priceBox = el("div", { class: "price" },
-    el("b", {}, money(tot)),
-    isBuy
-      ? el("span", {}, "cena")
-      : el("span", {}, o.czynsz ? `${money(o.cena)} + czynsz ${money(o.czynsz)}` : "najem, czynsz do sprawdzenia"),
-    (!isBuy && o.realnie) ? el("span", {}, `realnie ok. ${o.realnie}`) : null
+    el("b", {}, isBuy ? money(o.cena) : money(cost.total)),
+    !isBuy && cost.known ? el("span", {}, "miesięcznie, z mediami") : null,
+    priceSub,
+    change ? el("span", { class: change.diff < 0 ? "price-down" : "price-up" },
+      `${change.diff < 0 ? "taniej" : "drożej"} o ${money(Math.abs(change.diff))}${change.since ? " od " + shortDate(change.since) : ""}`) : null
   );
 
-  const notes = o.uwagi
+  const history = change
+    ? el("p", {}, "Cena w kolejnych przeglądach: " + change.history.map((h) => `${money(h.cena)}${h.data ? " (" + shortDate(h.data) + ")" : ""}`).join(" → "))
+    : null;
+  const notes = (o.podsumowanie || o.uwagi || history)
     ? el("div", { class: "offer-notes" },
         o.podsumowanie ? el("p", {}, o.podsumowanie) : null,
-        el("details", {}, el("summary", {}, "Szczegóły i pytania do właściciela"), el("p", {}, o.uwagi)))
-    : (o.podsumowanie ? el("div", { class: "offer-notes" }, el("p", {}, o.podsumowanie)) : null);
+        (o.uwagi || history) ? el("details", {}, el("summary", {}, "Szczegóły i pytania do właściciela"),
+          o.uwagi ? el("p", {}, o.uwagi) : null, history) : null)
+    : null;
+  // Czerwone flagi są rzadkie i ważne, więc widać je od razu, każda z uzasadnieniem.
+  const flagBox = flags.length
+    ? el("div", { class: "flags" }, el("b", {}, "Do sprawdzenia przed kontaktem"), el("ul", {}, flags.map((f) => el("li", {}, f))))
+    : null;
 
   const stars = el("span", { class: "stars", title: "Ocena" },
     [1, 2, 3, 4, 5].map((n) => el("button", {
       class: (o.ocena || 0) >= n ? "on" : "", "aria-label": `${n} z 5`,
-      onclick: () => updateOffer(spaceId, state.profileId, o.id, { ocena: o.ocena === n ? 0 : n })
+      onclick: () => updateGroup(group, { ocena: o.ocena === n ? 0 : n })
     }, "★")));
 
   const likeBtn = el("button", {
     class: "btn btn-sm" + (status === "ulubiona" ? " is-on-like" : ""),
-    onclick: () => updateOffer(spaceId, state.profileId, o.id, { status: status === "ulubiona" ? "nowa" : "ulubiona" })
+    onclick: () => updateGroup(group, { status: status === "ulubiona" ? "nowa" : "ulubiona" })
       .then(() => toast(status === "ulubiona" ? "Usunięto z ulubionych" : "Dodano do ulubionych"))
   }, status === "ulubiona" ? "♥ Ulubione" : "♡ Podoba mi się");
   const noBtn = el("button", {
@@ -419,9 +448,13 @@ function offerCard(o, c) {
     onclick: () => { state.openOpinion = state.openOpinion === o.id ? null : o.id; render(); }
   }, status === "odrzucona" ? "Odrzucone" : "Nie pasuje");
   const restoreBtn = (status === "odrzucona" || status === "nieaktualna")
-    ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => updateOffer(spaceId, state.profileId, o.id, { status: "nowa" }).then(() => toast("Przywrócono")) }, "Przywróć")
+    ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => updateGroup(group, { status: "nowa" }).then(() => toast("Przywrócono")) }, "Przywróć")
     : null;
   const linkBtn = url ? el("a", { class: "btn btn-sm btn-ghost", href: url, target: "_blank", rel: "noopener noreferrer" }, "Otwórz ogłoszenie ↗") : null;
+  const alsoOn = others.length
+    ? el("span", { class: "also-on" }, "Też na: ", others.map((x, i) => [i ? ", " : "",
+        el("a", { href: x.link, target: "_blank", rel: "noopener noreferrer" }, x.serwis)]).flat())
+    : null;
 
   const card = el("article", { class: "card offer" },
     el("div", { class: "offer-main" },
@@ -430,24 +463,28 @@ function offerCard(o, c) {
           el("h3", {}, o.dzielnica || "Warszawa"),
           status === "nowa" ? el("span", { class: "badge new" }, "nowa") : null,
           o.wyjatek ? el("span", { class: "badge ex" }, "wyjątek") : null,
-          o.serwis ? el("span", { class: "badge src" }, o.serwis) : null),
-        el("div", { class: "offer-addr" }, o.ulica || "")
+          o.serwis ? el("span", { class: "badge src" }, o.serwis) : null,
+          flags.length ? el("span", { class: "badge flag" }, "uwaga") : null),
+        el("div", { class: "offer-addr" }, o.ulica || ""),
+        o.okolica ? el("div", { class: "offer-area" }, o.okolica) : null
       ),
       priceBox,
       el("div", { class: "facts" }, facts)
     ),
+    flagBox,
     notes,
     o.opinia && state.openOpinion !== o.id ? el("div", { class: "offer-notes" }, el("p", { class: "hint" }, "Twoja opinia: " + o.opinia)) : null,
     el("div", { class: "offer-actions" },
       el("div", { class: "left" }, likeBtn, noBtn, restoreBtn, stars),
-      el("div", { class: "right" }, linkBtn))
+      el("div", { class: "right" }, alsoOn, linkBtn))
   );
 
-  if (state.openOpinion === o.id) card.append(opinionBox(o));
+  if (state.openOpinion === o.id) card.append(opinionBox(group));
   return card;
 }
 
-function opinionBox(o) {
+function opinionBox(group) {
+  const o = group[0];
   const ta = el("textarea", { class: "input", placeholder: "Co nie pasuje? Np. ciemna kuchnia, sypialnia przechodnia…" });
   ta.value = o.opinia || "";
   const picked = new Set();
@@ -460,7 +497,7 @@ function opinionBox(o) {
   }));
   const save = el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
     const text = buildRejectOpinion(picked, ta.value);
-    await updateOffer(spaceId, state.profileId, o.id, { status: "odrzucona", opinia: text, odrzuconoDnia: new Date().toISOString().slice(0, 10) });
+    await updateGroup(group, { status: "odrzucona", opinia: text, odrzuconoDnia: new Date().toISOString().slice(0, 10) });
     state.openOpinion = null; toast("Odrzucono. Kolejne przeglądy wezmą to pod uwagę."); render();
   } }, "Odrzuć ofertę");
   const cancel = el("button", { class: "btn btn-sm btn-ghost", onclick: () => { state.openOpinion = null; render(); } }, "Anuluj");
@@ -725,11 +762,18 @@ function demoOffers() {
   const today = new Date().toISOString().slice(0, 10);
   return [
     { id: "demo-1", mode: "wynajem", serwis: "Otodom", dzielnica: "Bemowo", ulica: "ul. Przykładowa, Górce", metraz: 50, pokoje: 2, pietro: 3, winda: true, balkon: true,
-      cena: 2700, czynsz: 800, realnie: "3650–3700 zł", wyjatek: true, rokBudowy: 1996, prywatnie: false, dataOgloszenia: today, dodano: today, status: "nowa",
+      cena: 2700, czynsz: 800, media: 200, wyjatek: true, rokBudowy: 1996, prywatnie: false, dataOgloszenia: "2026-11-20", dodano: today, status: "nowa",
+      historiaCen: [{ data: "2026-11-28", cena: 2900 }, { data: "2026-12-05", cena: 2700 }],
+      okolica: "Tramwaj do metra Księcia Janusza ok. 10 min, park Górczewska obok.",
       podsumowanie: "Dwa niezależne pokoje, osobna kuchnia i duża przeszklona loggia. Lekko ponad budżet.",
       uwagi: "Czynsz 800 zł, zakres niepodany. Kaucja 3500 zł. Biuro, prowizja niepodana. Umeblowane, pełne AGD. Pytania: co obejmuje czynsz, czy start od stycznia." },
+    { id: "demo-4", mode: "wynajem", serwis: "OLX", dzielnica: "Bemowo", ulica: "Przykładowa", metraz: 50.5, pokoje: 2, pietro: 3, balkon: true,
+      cena: 2750, czynsz: 800, media: 200, prywatnie: false, dataOgloszenia: today, dodano: today, status: "nowa", link: "https://www.olx.pl/",
+      podsumowanie: "To samo mieszkanie od innego biura." },
     { id: "demo-2", mode: "wynajem", serwis: "OLX", dzielnica: "Bielany", ulica: "okolice metra Słodowiec", metraz: 39, pokoje: 2, pietro: 3, balkon: true,
-      cena: 2300, czynsz: 800, realnie: "3250–3300 zł", prywatnie: true, dataOgloszenia: "2026-11-15", dodano: today, status: "nowa",
+      cena: 2300, czynsz: 800, media: 250, prywatnie: true, dataOgloszenia: "2026-11-15", dodano: today, status: "nowa",
+      flagi: ["Najem o ok. 25% niższy niż w 14 podobnych ogłoszeniach z Bielan w tym przeglądzie (mediana 3100 zł).", "Właściciel prosi o kontakt tylko przez WhatsApp i nie podaje adresu."],
+      okolica: "Metro Słodowiec ok. 5 min pieszo.",
       podsumowanie: "Tanio i z balkonem, blisko metra. Rok budowy nieznany.",
       uwagi: "Zapytaj o AGD, stan kuchni i łazienki oraz o układ pokoi." },
     { id: "demo-3", mode: "wynajem", serwis: "Otodom", dzielnica: "Śródmieście", ulica: "Muranów", metraz: 36, pokoje: 2, pietro: 10, winda: true, balkon: false,
