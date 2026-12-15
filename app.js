@@ -1,14 +1,14 @@
 import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer
-} from "./store.js?v=2026121302";
+} from "./store.js?v=2026121501";
 import {
-  DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, statusOf, countByStatus,
+  DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, buildingYear, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId, parseSpaceLink,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings,
   strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES
-} from "./logic.js?v=2026121302";
+} from "./logic.js?v=2026121501";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
@@ -475,6 +475,8 @@ function offerCard(group, c) {
   if (o.metraz) facts.push(el("span", { class: "fact" }, `${String(o.metraz).replace(".", ",")} m²`));
   if (o.pokoje) facts.push(el("span", { class: "fact" }, `${o.pokoje} pok.`));
   if (o.pietro != null && o.pietro !== "") facts.push(el("span", { class: "fact" }, `piętro ${o.pietro}${o.winda === true ? ", winda" : o.winda === false ? ", bez windy" : ""}`));
+  const year = buildingYear(o);
+  if (year) facts.push(el("span", { class: "fact" }, year));
   facts.push(o.balkon ? el("span", { class: "fact good" }, "balkon") : el("span", { class: "fact warn" }, "bez balkonu"));
   if (isBuy && pricePerM2(o)) facts.push(el("span", { class: "fact" }, `${fmt.format(pricePerM2(o))} zł/m²`));
   if (days != null) facts.push(el("span", { class: days > 21 ? "fact good" : "fact" }, days > 21 ? `${days} dni na rynku, można negocjować` : `${days} dni na rynku`));
@@ -484,7 +486,6 @@ function offerCard(group, c) {
     const ids = new Set(group.flatMap((x) => offerStrategies(x, c)));
     facts.push(el("span", { class: "fact strategy" }, allStrats.filter((x) => ids.has(x.id)).map((x) => x.name).join(", ")));
   }
-  if (o.rokBudowy) facts.push(el("span", { class: "fact" }, `rok ${o.rokBudowy}`));
   if (o.prywatnie === true) facts.push(el("span", { class: "fact good" }, "bez pośrednika"));
   if (o.prywatnie === false) facts.push(el("span", { class: "fact" }, "biuro"));
 

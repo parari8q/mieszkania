@@ -63,6 +63,7 @@ test("tworzenie wyszukiwarki pokazuje oferty i nazwę", async () => {
   assert.equal(await page.title(), "Mieszkanie dla Ani");
   assert.equal(await offers(page).count(), 3);
   assert.match(await statusTab(page, "Do oceny").textContent(), /\(3\)/);
+  assert.equal(await page.locator(".fact", { hasText: "budynek z 1996" }).count(), 1, "rok budowy na karcie");
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
