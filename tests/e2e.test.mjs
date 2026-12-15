@@ -612,11 +612,11 @@ test("inne urządzenie: link z Ustawień otwiera te same profile, a strona start
   assert.equal(await other.getByText("Wróć do ostatnio otwartej").count(), 0);
   await other.getByLabel("Link do wyszukiwarki").fill(link);
   await other.getByRole("button", { name: "Otwórz", exact: true }).click();
-  await other.waitForURL(/\?s=/);
+  await other.waitForURL(/\?s=/, { waitUntil: "commit" });
   assert.equal(new URL(other.url()).searchParams.get("s"), new URL(link).searchParams.get("s"));
   // od teraz ikona otwiera ją od razu
   await other.goto(base + "?app=1");
-  await other.waitForURL(/\?s=/);
+  await other.waitForURL(/\?s=/, { waitUntil: "commit" });
   await other.goto(base);
   await other.getByText("Wróć do ostatnio otwartej").waitFor();
   assert.deepEqual([...page.errors, ...other.errors], []);
