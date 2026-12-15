@@ -149,6 +149,13 @@ export function otherListings(group) {
   return out;
 }
 
+// Rok budowy jako krótki opis; przyszły rok to nowy budynek przed oddaniem.
+export function buildingYear(o, now = new Date()) {
+  const y = Number(o?.rokBudowy);
+  if (!Number.isInteger(y) || y < 1800 || y > now.getFullYear() + 6) return null;
+  return y > now.getFullYear() ? `oddanie ${y}` : `budynek z ${y}`;
+}
+
 export function pricePerM2(o) {
   return o.cena > 0 && o.metraz > 0 ? Math.round(o.cena / o.metraz) : null;
 }

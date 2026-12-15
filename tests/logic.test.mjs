@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, modeOf,
+  DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, buildingYear, statusOf, modeOf,
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
   randomId, isValidSpaceId, parseFirebaseConfig,
   monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings,
@@ -345,4 +345,12 @@ test("zgłoszenie błędu: walidacja, przycięcie pól, status nowe", async () =
   assert.deepEqual(sortReports([{ createdAt: "2026-01-01" }, { createdAt: "2026-02-01" }]).map((r) => r.createdAt), ["2026-02-01", "2026-01-01"]);
   assert.equal(reportStatus({ status: "dziwny" }), "nowe");
   assert.equal(reportStatus({ status: "naprawione" }), "naprawione");
+});
+
+test("buildingYear opisuje rok budowy i odrzuca nierealne wartości", () => {
+  assert.equal(buildingYear({ rokBudowy: 1975 }, NOW), "budynek z 1975");
+  assert.equal(buildingYear({ rokBudowy: 2026 }, NOW), "budynek z 2026");
+  assert.equal(buildingYear({ rokBudowy: 2027 }, NOW), "oddanie 2027");
+  assert.equal(buildingYear({ rokBudowy: "1936" }, NOW), "budynek z 1936");
+  for (const bad of [undefined, null, 0, "", "lata 70.", 1500, 2099, 1975.5]) assert.equal(buildingYear({ rokBudowy: bad }, NOW), null);
 });

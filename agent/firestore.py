@@ -32,6 +32,7 @@ Zgłoszenia błędów (wspólne dla całej wyszukiwarki, bez --profile):
 """
 import datetime
 import json
+import re
 from zoneinfo import ZoneInfo
 import os
 import ssl
@@ -307,6 +308,19 @@ def cmd_offers():
     print(json.dumps(all_offers(), ensure_ascii=False, indent=2))
 
 
+def clean_year(o):
+    """rokBudowy jako liczba całkowita; nieczytelny albo nierealny rok jest usuwany."""
+    if "rokBudowy" not in o:
+        return o
+    m = re.search(r"\b(1[89]\d\d|20\d\d)\b", str(o.get("rokBudowy")))
+    year = int(m.group(1)) if m else 0
+    if 1800 <= year <= datetime.date.today().year + 6:
+        o["rokBudowy"] = year
+    else:
+        del o["rokBudowy"]
+    return o
+
+
 def cmd_add(path):
     with open(path, encoding="utf-8") as f:
         items = json.load(f)
@@ -317,6 +331,7 @@ def cmd_add(path):
         if oid in existing:
             print(f"pominięto (już jest): {oid}")
             continue
+        clean_year(o)
         o.setdefault("status", "nowa")
         o.setdefault("dodano", datetime.date.today().isoformat())
         call("PATCH", base() + "/offers/" + urllib.parse.quote(oid), {"fields": fields(o)},
@@ -347,6 +362,9 @@ def cmd_patch(oid, path):
         data = json.load(f)
     for k in ("status", "opinia", "ocena"):
         data.pop(k, None)  # tych pól nie zmienia przegląd
+    clean_year(data)
+    if not data:
+        sys.exit("Brak pól do uzupełnienia")
     patch_fields(oid, data)
     print(f"{oid}: uzupełniono {', '.join(data)}")
 

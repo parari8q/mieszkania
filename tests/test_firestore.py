@@ -131,6 +131,18 @@ class CommandTests(Base):
         self.assertEqual(doc["ocena"], 5)
         self.assertEqual(doc["cena"], 2700)
 
+    def test_add_and_patch_clean_building_year(self):
+        path = self.write_json([{"id": "olx-Y1", "rokBudowy": "2012 r."}, {"id": "olx-Y2", "rokBudowy": "lata 70."},
+                                {"id": "olx-Y3", "rokBudowy": 1975}, {"id": "olx-Y4", "rokBudowy": 2199}])
+        self.run_cmd(fs.cmd_add, path)
+        doc = lambda i: fs.unfields({"fields": self.fake.docs[SPACE + "/offers/" + i]})
+        self.assertEqual(doc("olx-Y1")["rokBudowy"], 2012)
+        self.assertNotIn("rokBudowy", doc("olx-Y2"))
+        self.assertEqual(doc("olx-Y3")["rokBudowy"], 1975)
+        self.assertNotIn("rokBudowy", doc("olx-Y4"))
+        self.run_cmd(fs.cmd_patch, "olx-Y2", self.write_json({"rokBudowy": "1936"}))
+        self.assertEqual(doc("olx-Y2")["rokBudowy"], 1936)
+
     def test_add_uses_create_only_precondition(self):
         self.run_cmd(fs.cmd_add, self.write_json([{"id": "olx-ID9", "cena": 1}]))
         patch = [c for c in self.fake.calls if c[0] == "PATCH"][0]
