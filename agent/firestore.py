@@ -25,6 +25,10 @@ Polecenia:
   also ID SERWIS LINK        dopisuje inne ogłoszenie tego samego mieszkania (inny portal lub agent) do takzeNa
   avoid "tekst"              dopisuje pozycję do listy Czego unikać (oznaczoną jako auto)
   reviewed ["notka"]         zapisuje datę ostatniego przeglądu i krótką notkę dla użytkownika (widoczną w aplikacji)
+
+Zgłoszenia błędów (wspólne dla całej wyszukiwarki, bez --profile):
+  reports [wszystkie]        wypisuje otwarte zgłoszenia (nowe i w-trakcie) albo wszystkie, najstarsze najpierw
+  report ID STATUS "odp."    ustawia status zgłoszenia (nowe, w-trakcie, naprawione, nie-blad) i odpowiedź widoczną w aplikacji
 """
 import datetime
 import json
@@ -445,6 +449,46 @@ def cmd_reviewed(note=None):
     print("zapisano datę przeglądu")
 
 
+REPORT_STATUSES = ("nowe", "w-trakcie", "naprawione", "nie-blad")  # tak samo jak REPORT_STATUSES w logic.js
+ANSWER_MAX = 1000
+
+
+def reports_url():
+    return space_url() + "/reports"
+
+
+def all_reports():
+    out, token = [], None
+    while True:
+        params = [("pageSize", "300")] + ([("pageToken", token)] if token else [])
+        res = call("GET", reports_url(), params=params)
+        for d in res.get("documents", []):
+            r = unfields(d)
+            r["id"] = d["name"].rsplit("/", 1)[-1]
+            out.append(r)
+        token = res.get("nextPageToken")
+        if not token:
+            return sorted(out, key=lambda r: str(r.get("createdAt", "")))
+
+
+def cmd_reports(which=None):
+    items = all_reports()
+    if which != "wszystkie":
+        items = [r for r in items if r.get("status", "nowe") in ("nowe", "w-trakcie")]
+    print(json.dumps(items, ensure_ascii=False, indent=2))
+
+
+def cmd_report(rid, status, answer=""):
+    if status not in REPORT_STATUSES:
+        sys.exit("Nieznany status zgłoszenia: " + ", ".join(REPORT_STATUSES))
+    answer = " ".join(str(answer or "").split())[:ANSWER_MAX]
+    data = {"status": status, "odpowiedz": answer,
+            "sprawdzono": utcnow().isoformat(timespec="seconds").replace("+00:00", "Z")}
+    call("PATCH", reports_url() + "/" + urllib.parse.quote(rid), {"fields": fields(data)},
+         params=[("updateMask.fieldPaths", k) for k in data] + [("currentDocument.exists", "true")])
+    print(f"{rid}: {status}")
+
+
 def main():
     global CFG
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
@@ -461,7 +505,8 @@ def main():
         CFG["PROFILE_ID"] = profile
     cmd, args = argv[0], argv[1:]
     table = {"urls": cmd_urls, "due": cmd_due, "start": cmd_start, "profiles": cmd_profiles, "space": cmd_space, "offers": cmd_offers, "add": cmd_add, "status": cmd_status,
-             "patch": cmd_patch, "price": cmd_price, "also": cmd_also, "avoid": cmd_avoid, "reviewed": cmd_reviewed}
+             "patch": cmd_patch, "price": cmd_price, "also": cmd_also, "avoid": cmd_avoid, "reviewed": cmd_reviewed,
+             "reports": cmd_reports, "report": cmd_report}
     if cmd not in table:
         sys.exit(__doc__)
     table[cmd](*args)

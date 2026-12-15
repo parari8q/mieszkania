@@ -7,7 +7,7 @@ Spokojna aplikacja do szukania mieszkania w Warszawie: kryteria (wynajem albo ku
 - `index.html`, `styles.css`, `app.js`, `store.js` – strona (GitHub Pages)
 - `firebase-config.js` – konfiguracja Firebase (bez niej strona działa w trybie demo)
 - `firestore.rules` – reguły bazy
-- `agent/` – instrukcja i pomocnik dla codziennego przeglądu
+- `agent/` – instrukcja i pomocnik dla codziennego przeglądu oraz obsługi zgłoszeń błędów (`agent/ZGLOSZENIA.md`)
 
 ## Uruchomienie (jednorazowo, ok. 10 minut)
 
@@ -38,6 +38,9 @@ Zadanie potrzebuje:
 - identyfikatora projektu Firebase, klucza `apiKey` i identyfikatora `s` z linku.
 
 Każde uruchomienie klonuje to repozytorium, czyta `agent/PRZEGLAD.md` i wykonuje kroki, zapisując oferty przez `agent/firestore.py`.
+
+### 5. Zgłoszenia błędów
+W zakładce *Ustawienia* jest karta *Zgłoś błąd*. Zgłoszenie trafia do `spaces/{s}/reports` razem z wersją plików, widokiem, przeglądarką i ostatnimi błędami strony. Co godzinę (7–22) Claude czyta nowe zgłoszenia (`agent/firestore.py reports`), ocenia, czy to błąd, naprawia prawdziwe i odpisuje w aplikacji (`report ID STATUS "odpowiedź"`). Szczegóły w `agent/ZGLOSZENIA.md`. Po zmianie `firestore.rules` trzeba je opublikować w konsoli Firebase.
 
 ## Testy
 Uruchamiają się automatycznie na GitHubie przy każdym wypchnięciu kodu (zakładka *Actions*). Lokalnie:

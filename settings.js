@@ -23,6 +23,15 @@
     return s;
   }
   apply(load());
+
+  // Ostatnie błędy strony: dołączane do zgłoszenia błędu, żeby łatwiej było znaleźć przyczynę.
+  const errors = [];
+  const keep = (msg) => { msg = String(msg || "").slice(0, 300); if (msg) { errors.push(new Date().toISOString().slice(11, 19) + " " + msg); errors.splice(0, errors.length - 5); } };
+  window.addEventListener("error", (e) => keep((e.message || "błąd") + (e.filename ? " @ " + e.filename.split("/").pop() + ":" + e.lineno : "")));
+  window.addEventListener("unhandledrejection", (e) => keep("promise: " + (e.reason?.message || e.reason)));
+  const origError = console.error.bind(console);
+  console.error = (...a) => { keep(a.map((x) => x?.message || x?.code || String(x)).join(" ")); origError(...a); };
+  window.mieszkaniaErrors = () => errors.slice();
   if (dark && dark.addEventListener) dark.addEventListener("change", () => apply(load()));
 
   // instalacja: Chrome/Android daje zdarzenie, które można wywołać przyciskiem w Ustawieniach

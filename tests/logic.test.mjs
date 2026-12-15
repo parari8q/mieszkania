@@ -332,6 +332,21 @@ test("link do istniejącej wyszukiwarki", () => {
   for (const bad of ["", "https://x.pl/", "?s=krotki", "javascript:alert(1)", null]) assert.equal(parseSpaceLink(bad), null);
 });
 
+test("zgłoszenie błędu: walidacja, przycięcie pól, status nowe", async () => {
+  const { buildReport, sortReports, reportStatus, REPORT_MAX } = await import("../logic.js");
+  assert.ok(buildReport({ opis: "  a " }).error);
+  const now = new Date("2026-12-15T20:00:00Z");
+  const { doc } = buildReport({ opis: " x".repeat(3000), gdzie: "Oferty", bledy: ["1", "2", "3", "4", "5", "6", "y".repeat(500)] }, now);
+  assert.equal(doc.status, "nowe");
+  assert.equal(doc.createdAt, "2026-12-15T20:00:00.000Z");
+  assert.ok(doc.opis.length <= REPORT_MAX);
+  assert.equal(doc.bledy.length, 5);
+  assert.equal(doc.bledy[4].length, 300);
+  assert.deepEqual(sortReports([{ createdAt: "2026-01-01" }, { createdAt: "2026-02-01" }]).map((r) => r.createdAt), ["2026-02-01", "2026-01-01"]);
+  assert.equal(reportStatus({ status: "dziwny" }), "nowe");
+  assert.equal(reportStatus({ status: "naprawione" }), "naprawione");
+});
+
 test("buildingYear opisuje rok budowy i odrzuca nierealne wartości", () => {
   assert.equal(buildingYear({ rokBudowy: 1975 }, NOW), "budynek z 1975");
   assert.equal(buildingYear({ rokBudowy: 2026 }, NOW), "budynek z 2026");

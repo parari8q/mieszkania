@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { STATUSES, defaultCriteria } from "../logic.js";
+import { STATUSES, defaultCriteria, REPORT_STATUSES, REPORT_LABELS, buildReport } from "../logic.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const read = (p) => readFileSync(join(ROOT, p), "utf8");
@@ -30,7 +30,8 @@ test("lokalne importy modułów istnieją", () => {
 });
 
 test("reguły pozwalają zapisać każde pole wyszukiwarki i profilu, które zapisują strona i pomocnik", () => {
-  const lists = [...rules.matchAll(/hasOnly\(\[([^\]]+)\]\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+  const lists = [...rules.matchAll(/hasOnly\(\[([^\]]+)\]\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
+    .filter((l) => !l.includes("opis")); // listy zgłoszeń błędów sprawdza osobny test
   assert.equal(lists.length, 2, "oczekiwane dwie listy pól: wyszukiwarka i profil");
   const [spaceAllowed, profileAllowed] = lists;
   const topKeys = (src, start) => {
@@ -164,4 +165,21 @@ test("pliki strony mają jedną, wspólną wersję w adresach (bez mieszania sta
   assert.ok(refs.length >= 6, "nie znaleziono odwołań do plików");
   for (const [name, v] of refs) assert.ok(v, `${name} bez ?v=`);
   assert.equal(new Set(refs.map((r) => r[1])).size, 1, "różne wersje: " + refs.map((r) => r.join("=")).join(", "));
+});
+
+test("zgłoszenia błędów: pola, statusy i ścieżki zgodne w stronie, regułach i pomocniku", () => {
+  const block = rules.match(/match \/reports\/\{reportId\} \{([\s\S]+?)allow delete/)[1];
+  const keyLists = [...block.matchAll(/hasOnly\(\[([^\]]+)\]\)/g)].map((m) => [...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]));
+  assert.equal(keyLists.length, 2, "reguły tworzenia i zmiany zgłoszenia");
+  assert.deepEqual(keyLists[0], keyLists[1]);
+  const { doc } = buildReport({ opis: "Nie działa zapis" });
+  for (const k of [...Object.keys(doc), "odpowiedz", "sprawdzono"]) assert.ok(keyLists[0].includes(k), `reguły zgłoszeń nie pozwalają na pole ${k}`);
+  const ruleStatuses = block.match(/status in \[([^\]]+)\]/)[1].match(/'([^']+)'/g).map((x) => x.replaceAll("'", ""));
+  const pyStatuses = py.match(/REPORT_STATUSES = \(([^)]+)\)/)[1].match(/"([^"]+)"/g).map((x) => x.replaceAll('"', ""));
+  assert.deepEqual(ruleStatuses, REPORT_STATUSES);
+  assert.deepEqual(pyStatuses, REPORT_STATUSES);
+  assert.deepEqual(Object.keys(REPORT_LABELS), REPORT_STATUSES);
+  assert.match(store, /"spaces", spaceId, "reports"/);
+  assert.match(py, /space_url\(\) \+ "\/reports"/);
+  assert.ok(read("agent/ZGLOSZENIA.md").includes("agent/firestore.py reports"));
 });

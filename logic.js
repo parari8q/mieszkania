@@ -432,3 +432,33 @@ export function parseSpaceLink(text) {
   if (!isValidSpaceId(s)) return null;
   return "?s=" + s + (isValidProfileId(p) ? "&p=" + p : "");
 }
+
+/* ---------- zgłoszenia błędów ---------- */
+// nowe → (Claude sprawdza) → w-trakcie (to błąd, naprawa trwa) → naprawione; albo nie-blad (wyjaśnienie w odpowiedzi)
+export const REPORT_STATUSES = ["nowe", "w-trakcie", "naprawione", "nie-blad"];
+export const REPORT_LABELS = { "nowe": "Czeka na sprawdzenie", "w-trakcie": "Błąd, naprawa w toku", "naprawione": "Naprawione", "nie-blad": "To nie błąd" };
+export const REPORT_MAX = 2000;
+export const reportStatus = (r) => (REPORT_STATUSES.includes(r?.status) ? r.status : "nowe");
+
+// Gotowy dokument zgłoszenia; zwraca { error } albo { doc }.
+export function buildReport({ opis, gdzie, profil, wersja, urzadzenie, ekran, bledy }, now = new Date()) {
+  const text = String(opis || "").trim();
+  if (text.length < 3) return { error: "Opisz krótko, co się stało." };
+  const cut = (s, n) => String(s || "").slice(0, n);
+  return {
+    doc: {
+      opis: cut(text, REPORT_MAX),
+      gdzie: cut(gdzie, 40),
+      profil: cut(profil, 30),
+      wersja: cut(wersja, 20),
+      urzadzenie: cut(urzadzenie, 300),
+      ekran: cut(ekran, 20),
+      bledy: (Array.isArray(bledy) ? bledy : []).slice(-5).map((b) => cut(b, 300)),
+      createdAt: now.toISOString(),
+      status: "nowe"
+    }
+  };
+}
+
+// Najnowsze najpierw.
+export const sortReports = (list) => [...list].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));

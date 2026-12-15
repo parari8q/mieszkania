@@ -332,3 +332,14 @@ textarea.input { min-height: 84px; resize: vertical; }
 .chip-add { border-style: dashed; color: var(--muted); }
 .strategy-heading { font-family: var(--serif); font-size: 18px; margin: 22px 0 10px; color: var(--sage-dark); }
 .fact.strategy { background: var(--sand-soft); border-color: var(--sand); color: var(--sand-text); }
+
+/* zgłoszenia błędów */
+.report-list h3 { margin: 22px 0 8px; font-size: 15px; }
+.report { border-top: 1px solid var(--line); padding: 12px 0; }
+.report-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.report-text { margin: 6px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-answer { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--bg); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.report-badge { background: var(--sand-soft); color: var(--sand-text); }
+.report-w-trakcie .report-badge { background: var(--rose-soft); color: var(--rose); }
+.report-naprawione .report-badge { background: var(--sage); color: #fff; }
+.report-nie-blad .report-badge { background: var(--bg); color: var(--muted); }

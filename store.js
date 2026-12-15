@@ -4,7 +4,7 @@
 //   spaces/{spaceId}                                  { name, createdAt }
 //   spaces/{spaceId}/profiles/{profileId}             { name, criteria, createdAt, criteriaUpdatedAt, lastReview, archived }
 //   spaces/{spaceId}/profiles/{profileId}/offers/{id} oferta
-import { parseFirebaseConfig } from "./logic.js?v=2026121501";
+import { parseFirebaseConfig } from "./logic.js?v=2026121502";
 
 // Konfigurację czytamy jako tekst, więc działa z "export const" i bez "export" (tak ją podaje Firebase).
 async function loadConfig() {
@@ -139,4 +139,28 @@ export async function updateOffer(spaceId, profileId, offerId, patch) {
   }
   const { db, api } = await firestore();
   await api.updateDoc(api.doc(db, "spaces", spaceId, "profiles", profileId, "offers", offerId), patch);
+}
+
+/* ---------- zgłoszenia błędów (wspólne dla całej wyszukiwarki) ---------- */
+// spaces/{spaceId}/reports/{id}  { opis, gdzie, profil, wersja, urzadzenie, ekran, bledy, createdAt, status, odpowiedz, sprawdzono }
+export function watchReports(spaceId, cb, onError) {
+  if (DEMO) return demoListen(() => cb(Object.entries(demoLoad().spaces[spaceId]?.reports || {}).map(([id, r]) => ({ id, ...r }))));
+  let unsub = () => {};
+  firestore().then(({ db, api }) => {
+    unsub = api.onSnapshot(api.collection(db, "spaces", spaceId, "reports"),
+      (qs) => cb(qs.docs.map((d) => ({ id: d.id, ...d.data() }))), onError);
+  }).catch(onError);
+  return () => unsub();
+}
+
+export async function addReport(spaceId, reportId, doc) {
+  if (DEMO) {
+    const data = demoLoad();
+    const sp = data.spaces[spaceId];
+    sp.reports = { ...(sp.reports || {}), [reportId]: doc };
+    demoSave(data);
+    return;
+  }
+  const { db, api } = await firestore();
+  await api.setDoc(api.doc(db, "spaces", spaceId, "reports", reportId), doc);
 }
