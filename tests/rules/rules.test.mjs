@@ -106,3 +106,22 @@ test("zgłoszenia błędów: tworzenie tylko jako nowe, zmiana statusu, bez obcy
   await assertFails(updateDoc(r, { status: "zamkniete" }));
   await assertFails(deleteDoc(r));
 });
+
+test("zgłoszenia innych aplikacji: tworzenie, lista, odpowiedź", async () => {
+  const r = { opis: "Nakładka nie działa", gdzie: "Nakładka", status: "nowe", createdAt: "2026-12-15" };
+  await assertSucceeds(setDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1"), r));
+  await assertSucceeds(getDocs(collection(db, "apps", "poe-crafting", "reports")));
+  await assertSucceeds(updateDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1"), { status: "nie-blad", odpowiedz: "To działa tak…" }));
+  await assertFails(updateDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1"), { opis: "podmienione" }));
+  await assertFails(updateDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1"), { status: "usuniete" }));
+  await assertFails(deleteDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1")));
+});
+
+test("zgłoszenia innych aplikacji: nieznana aplikacja, zły status, obce pola", async () => {
+  const r = { opis: "Coś", status: "nowe" };
+  await assertFails(setDoc(doc(db, "apps", "obca", "reports", "zgloszenie2"), { ...r, opis: "Coś nie tak" }));
+  await assertFails(getDocs(collection(db, "apps", "obca", "reports")));
+  await assertFails(setDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie3"), { opis: "Coś nie tak", status: "naprawione" }));
+  await assertFails(setDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie4"), { opis: "Coś nie tak", status: "nowe", admin: true }));
+  await assertFails(getDocs(collection(db, "apps")));
+});
