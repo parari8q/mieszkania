@@ -5,6 +5,21 @@ service cloud.firestore {
     // Kto zna link, może czytać i zmieniać dane tej wyszukiwarki (wszystkie jej profile).
     // Listy wszystkich wyszukiwarek nie da się pobrać, więc obcych linków nie da się zgadnąć.
     // Niczego nie da się usunąć: profil "usuwa się" polem archived.
+    // Zgłoszenia błędów z innych aplikacji Oli (np. strona PoE: apps/poe-crafting/reports).
+    // Strona tworzy zgłoszenie (zawsze "nowe"), status i odpowiedź uzupełnia Claude.
+    match /apps/{appId}/reports/{reportId} {
+      allow read: if appId in ['poe-crafting', 'trading'];
+      allow create: if appId in ['poe-crafting', 'trading'] && reportId.size() >= 8
+        && request.resource.data.keys().hasOnly(['opis', 'gdzie', 'strona', 'wersja', 'urzadzenie', 'ekran', 'bledy', 'createdAt', 'status', 'odpowiedz', 'sprawdzono'])
+        && request.resource.data.opis is string && request.resource.data.opis.size() >= 3 && request.resource.data.opis.size() <= 2000
+        && request.resource.data.status == 'nowe';
+      allow update: if appId in ['poe-crafting', 'trading']
+        && request.resource.data.keys().hasOnly(['opis', 'gdzie', 'strona', 'wersja', 'urzadzenie', 'ekran', 'bledy', 'createdAt', 'status', 'odpowiedz', 'sprawdzono'])
+        && request.resource.data.opis == resource.data.opis
+        && request.resource.data.status in ['nowe', 'w-trakcie', 'naprawione', 'nie-blad'];
+      allow delete: if false;
+    }
+
     match /spaces/{spaceId} {
       allow get: if spaceId.size() >= 12;
       allow list: if false;
