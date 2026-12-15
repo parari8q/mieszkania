@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, statusOf, modeOf,
+  DISTRICTS, STATUSES, defaultCriteria, mergeDefaults, daysSince, totalCost, pricePerM2, buildingYear, statusOf, modeOf,
   countByStatus, filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl,
   randomId, isValidSpaceId, parseFirebaseConfig,
   monthlyCost, priceChange, flagsOf, normStreet, sameFlat, groupDuplicates, otherListings,
@@ -330,4 +330,12 @@ test("link do istniejącej wyszukiwarki", () => {
   assert.equal(parseSpaceLink("?s=abcdefghijkm2345&p=ZŁY"), "?s=abcdefghijkm2345", "zły profil pomijamy");
   assert.equal(parseSpaceLink("abcdefghijkm2345"), "?s=abcdefghijkm2345", "sam identyfikator");
   for (const bad of ["", "https://x.pl/", "?s=krotki", "javascript:alert(1)", null]) assert.equal(parseSpaceLink(bad), null);
+});
+
+test("buildingYear opisuje rok budowy i odrzuca nierealne wartości", () => {
+  assert.equal(buildingYear({ rokBudowy: 1975 }, NOW), "budynek z 1975");
+  assert.equal(buildingYear({ rokBudowy: 2026 }, NOW), "budynek z 2026");
+  assert.equal(buildingYear({ rokBudowy: 2027 }, NOW), "oddanie 2027");
+  assert.equal(buildingYear({ rokBudowy: "1936" }, NOW), "budynek z 1936");
+  for (const bad of [undefined, null, 0, "", "lata 70.", 1500, 2099, 1975.5]) assert.equal(buildingYear({ rokBudowy: bad }, NOW), null);
 });
