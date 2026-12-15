@@ -217,6 +217,34 @@ class CommandTests(Base):
         self.assertEqual(space["name"], "Test")
 
 
+class ReportTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.fake.docs[ROOT_SPACE + "/reports/r1aaaaaaaa"] = fs.fields({"opis": "Nie działa", "createdAt": "2026-12-15T10:00:00Z", "status": "nowe"})
+        self.fake.docs[ROOT_SPACE + "/reports/r2aaaaaaaa"] = fs.fields({"opis": "Stare", "createdAt": "2026-12-14T10:00:00Z", "status": "naprawione"})
+        self.fake.docs[ROOT_SPACE + "/reports/r3aaaaaaaa"] = fs.fields({"opis": "W toku", "createdAt": "2026-12-13T10:00:00Z", "status": "w-trakcie"})
+
+    def test_reports_lists_open_oldest_first(self):
+        out = json.loads(self.run_cmd(fs.cmd_reports))
+        self.assertEqual([r["id"] for r in out], ["r3aaaaaaaa", "r1aaaaaaaa"])
+        everything = json.loads(self.run_cmd(fs.cmd_reports, "wszystkie"))
+        self.assertEqual(len(everything), 3)
+
+    def test_report_sets_status_and_answer_only(self):
+        self.run_cmd(fs.cmd_report, "r1aaaaaaaa", "nie-blad", "  To  działa tak:\n zapis jest po kliknięciu. ")
+        r = fs.unfields({"fields": self.fake.docs[ROOT_SPACE + "/reports/r1aaaaaaaa"]})
+        self.assertEqual(r["status"], "nie-blad")
+        self.assertEqual(r["odpowiedz"], "To działa tak: zapis jest po kliknięciu.")
+        self.assertEqual(r["opis"], "Nie działa")
+        self.assertTrue(r["sprawdzono"].endswith("Z"))
+
+    def test_report_validation_and_missing(self):
+        with self.assertRaises(SystemExit):
+            self.run_cmd(fs.cmd_report, "r1aaaaaaaa", "zamkniete")
+        with self.assertRaises(SystemExit):
+            self.run_cmd(fs.cmd_report, "brakaaaaaa", "naprawione", "x")
+
+
 class ProfileTests(Base):
     def add_profile(self, pid, name, created, **extra):
         self.fake.docs[ROOT_SPACE + "/profiles/" + pid] = fs.fields({"name": name, "createdAt": created,

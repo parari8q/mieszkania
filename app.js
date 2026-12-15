@@ -1,14 +1,16 @@
 import {
-  DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer
-} from "./store.js?v=2026121302";
+  DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer,
+  watchReports, addReport
+} from "./store.js?v=2026121501";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
   activeProfiles, pickProfile, profileNameError, isValidProfileId, parseSpaceLink,
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings,
-  strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES
-} from "./logic.js?v=2026121302";
+  strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES,
+  REPORT_LABELS, REPORT_MAX, reportStatus, buildReport, sortReports
+} from "./logic.js?v=2026121501";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
@@ -74,8 +76,13 @@ const state = {
   strategyEdit: "main", // strategia edytowana w kryteriach
   draft: null,      // edytowane kryteria
   dirty: false,
-  openOpinion: null
+  openOpinion: null,
+  prevView: "offers", // widok sprzed wejścia w Ustawienia (podpowiedź „gdzie” w zgłoszeniu)
+  reports: [],
+  reportsError: false,
+  reportDraft: ""
 };
+const APP_VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 
 let migrating = false;
 let unsubOffers = () => {};
@@ -99,6 +106,7 @@ async function start() {
       if (!window.confirm("Masz niezapisane zmiany w kryteriach. Wyjść bez zapisu?")) return;
       state.dirty = false; state.draft = null;
     }
+    if (b.dataset.view === "settings" && state.view !== "settings") state.prevView = state.view;
     state.view = b.dataset.view;
     [...$tabs.children].forEach((t) => t.classList.toggle("is-active", t === b));
     render();
@@ -118,7 +126,14 @@ async function start() {
     state.space = doc;
     $spaceName.textContent = doc.name || "Szukam mieszkania";
     document.title = doc.name || "Szukam mieszkania";
-    if (!profilesStarted) { profilesStarted = true; watchProfiles(spaceId, onProfiles, fail); }
+    if (!profilesStarted) {
+      profilesStarted = true;
+      watchProfiles(spaceId, onProfiles, fail);
+      watchReports(spaceId, (list) => {
+        state.reports = sortReports(list); state.reportsError = false;
+        if (state.view === "settings") updateReportList();
+      }, (err) => { console.warn(err); state.reportsError = true; if (state.view === "settings") updateReportList(); });
+    }
     else safeRender();
   }, fail);
 }
@@ -229,7 +244,77 @@ function renderSettings() {
     el("div", { class: "card section" },
       el("div", { class: "section-head" }, el("h2", {}, "Aplikacja na telefonie")),
       el("p", { class: "hint", style: "margin:0 0 12px" }, "Po instalacji wyszukiwarka ma własną ikonę na ekranie głównym, otwiera się na pełnym ekranie i od razu na tej wyszukiwarce."),
-      installBox));
+      installBox),
+    reportCard());
+}
+
+/* ---------- zgłoszenia błędów ---------- */
+const REPORT_PLACES = [["offers", "Oferty"], ["criteria", "Kryteria"], ["about", "Jak to działa"], ["settings", "Ustawienia"], ["other", "Coś innego"]];
+let $reportList = null;
+
+function reportCard() {
+  const where = el("select", { class: "input", "aria-label": "Gdzie wystąpił problem" },
+    ...REPORT_PLACES.map(([v, l]) => el("option", { value: v, selected: v === state.prevView }, l)));
+  const text = el("textarea", {
+    class: "input", maxlength: String(REPORT_MAX), "aria-label": "Opis problemu",
+    placeholder: "Co się stało i co próbowałeś/aś zrobić? Np. „Po kliknięciu Zapisz w Kryteriach nic się nie dzieje.”",
+    oninput: (e) => { state.reportDraft = e.target.value; }
+  });
+  text.value = state.reportDraft;
+  const send = el("button", { class: "btn btn-primary", onclick: async () => {
+    const { doc, error } = buildReport({
+      opis: text.value,
+      gdzie: REPORT_PLACES.find(([v]) => v === where.value)?.[1],
+      profil: state.profile?.name,
+      wersja: APP_VERSION,
+      urzadzenie: navigator.userAgent + (window.mieszkaniaSettings?.installed() ? " (aplikacja)" : ""),
+      ekran: `${window.innerWidth}x${window.innerHeight}`,
+      bledy: window.mieszkaniaErrors ? window.mieszkaniaErrors() : []
+    });
+    if (error) { toast(error); text.focus(); return; }
+    send.disabled = true;
+    const typed = text.value;
+    state.reportDraft = ""; // przed zapisem: zapis może od razu przerysować widok
+    try {
+      await addReport(spaceId, randomId().slice(0, 16), doc);
+      text.value = "";
+      toast("Dziękujemy! Zgłoszenie zostanie sprawdzone w ciągu godziny.");
+    } catch (e) {
+      console.error(e);
+      state.reportDraft = typed;
+      toast("Nie udało się wysłać zgłoszenia. Spróbuj później.");
+    } finally { send.disabled = false; }
+  } }, "Wyślij zgłoszenie");
+  $reportList = el("div", { class: "report-list" });
+  updateReportList();
+  return el("div", { class: "card section", id: "zglos-blad" },
+    el("div", { class: "section-head" }, el("h2", {}, "Zgłoś błąd")),
+    el("p", { class: "hint", style: "margin:0 0 12px" }, "Coś nie działa albo działa dziwnie? Opisz to. Claude sprawdza zgłoszenia co godzinę (7–22): prawdziwe błędy naprawia, a jeśli to nie błąd, odpisze tutaj, jak to działa. Zgłoszenia widzą wszyscy z tym linkiem."),
+    el("label", { class: "field" }, el("span", { class: "label" }, "Gdzie"), where),
+    el("label", { class: "field", style: "margin-top:10px" }, el("span", { class: "label" }, "Co się stało"), text),
+    el("div", { style: "margin-top:10px" }, send),
+    $reportList);
+}
+
+function updateReportList() {
+  if (!$reportList) return;
+  if (state.reportsError) {
+    $reportList.replaceChildren(el("p", { class: "hint" }, "Lista zgłoszeń jest chwilowo niedostępna."));
+    return;
+  }
+  if (!state.reports.length) { $reportList.replaceChildren(); return; }
+  $reportList.replaceChildren(
+    el("h3", {}, "Zgłoszenia"),
+    ...state.reports.slice(0, 20).map((r) => {
+      const st = reportStatus(r);
+      const when = r.createdAt ? dateTime(new Date(r.createdAt)) : "";
+      return el("div", { class: "report report-" + st },
+        el("div", { class: "report-head" },
+          el("span", { class: "badge report-badge" }, REPORT_LABELS[st]),
+          el("span", { class: "hint" }, [when, r.gdzie, r.profil].filter(Boolean).join(" · "))),
+        el("p", { class: "report-text" }, r.opis || ""),
+        r.odpowiedz ? el("p", { class: "report-answer" }, el("b", {}, "Odpowiedź: "), r.odpowiedz) : null);
+    }));
 }
 
 /* ---------- profile ---------- */

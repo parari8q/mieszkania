@@ -622,3 +622,34 @@ test("inne urządzenie: link z Ustawień otwiera te same profile, a strona start
   assert.deepEqual([...page.errors, ...other.errors], []);
   await page.context().close(); await other.context().close();
 });
+
+test("zgłoszenie błędu: wysłanie z Ustawień, lista ze statusem, dane techniczne i ochrona przed HTML", async () => {
+  const page = await newPage({ viewport: { width: 390, height: 844 } });
+  await createSpace(page);
+  await page.getByRole("button", { name: "Kryteria" }).click();
+  await page.getByRole("button", { name: "Ustawienia" }).click();
+  const card = page.locator("#zglos-blad");
+  assert.equal(await card.locator("select").inputValue(), "criteria", "podpowiada widok, z którego przyszedł");
+  await card.getByRole("button", { name: "Wyślij zgłoszenie" }).click();
+  assert.equal(await page.locator(".report").count(), 0, "pusty opis nie jest wysyłany");
+  await page.evaluate(() => console.error(new Error("testowy wyjątek")));
+  await card.getByLabel("Opis problemu").fill('<img src=x onerror="window.hacked=1"> Zapis kryteriów nie działa');
+  await card.getByRole("button", { name: "Wyślij zgłoszenie" }).click();
+  await page.locator(".report").first().waitFor();
+  assert.match(await page.locator(".report .report-badge").first().textContent(), /Czeka na sprawdzenie/);
+  assert.match(await page.locator(".report-text").first().textContent(), /<img src=x/);
+  assert.equal(await page.evaluate(() => window.hacked), undefined);
+  assert.equal(await card.getByLabel("Opis problemu").inputValue(), "", "pole czyści się po wysłaniu");
+  const saved = await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    return Object.values(Object.values(d.spaces)[0].reports)[0];
+  });
+  assert.equal(saved.status, "nowe");
+  assert.equal(saved.gdzie, "Kryteria");
+  assert.equal(saved.ekran, "390x844");
+  assert.match(saved.wersja, /^\d{10}$/);
+  assert.ok(saved.bledy.some((b) => b.includes("testowy wyjątek")));
+  const sw = await page.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(sw <= 390, "bez poziomego przewijania na telefonie");
+  await page.context().close();
+});

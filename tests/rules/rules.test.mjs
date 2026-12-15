@@ -91,3 +91,18 @@ test("profile: przycisk Wyszukaj i pola przeglądu są dozwolone", async () => {
   await assertSucceeds(setDoc(doc(db, "spaces", ID, "profiles", P), { searchStartedAt: "x", lastReviewAt: "y", lastReview: "z", lastReviewNote: "Przejrzano 10 ofert" }, { merge: true }));
   await assertFails(setDoc(doc(db, "spaces", ID, "profiles", P), { searchHack: true }, { merge: true }));
 });
+
+test("zgłoszenia błędów: tworzenie tylko jako nowe, zmiana statusu, bez obcych pól i usuwania", async () => {
+  await setDoc(doc(db, "spaces", ID), space);
+  const r = doc(db, "spaces", ID, "reports", "zgloszenie01");
+  const base = { opis: "Nie działa zapis", gdzie: "Kryteria", createdAt: "2026-12-15T20:00:00Z", bledy: [], status: "nowe" };
+  await assertFails(setDoc(doc(db, "spaces", ID, "reports", "zgloszenie02"), { ...base, status: "naprawione" }));
+  await assertFails(setDoc(doc(db, "spaces", ID, "reports", "zgloszenie03"), { ...base, admin: true }));
+  await assertFails(setDoc(doc(db, "spaces", ID, "reports", "zgloszenie04"), { ...base, opis: "x".repeat(2001) }));
+  await assertFails(setDoc(doc(db, "spaces", ID, "reports", "krotki"), base));
+  await assertSucceeds(setDoc(r, base));
+  await assertSucceeds(getDocs(collection(db, "spaces", ID, "reports")));
+  await assertSucceeds(updateDoc(r, { status: "nie-blad", odpowiedz: "Tak działa.", sprawdzono: "2026-12-15T21:00:00Z" }));
+  await assertFails(updateDoc(r, { status: "zamkniete" }));
+  await assertFails(deleteDoc(r));
+});
