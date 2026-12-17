@@ -1,7 +1,7 @@
 import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer,
   watchReports, addReport
-} from "./store.js?v=2026121502";
+} from "./store.js?v=2026121701";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, buildingYear, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
@@ -10,7 +10,7 @@ import {
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings,
   strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES,
   REPORT_LABELS, REPORT_MAX, reportStatus, buildReport, sortReports
-} from "./logic.js?v=2026121502";
+} from "./logic.js?v=2026121701";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
@@ -578,15 +578,15 @@ function offerCard(group, c) {
   const cost = monthlyCost(o);
   let priceSub;
   if (isBuy) priceSub = [el("span", {}, o.czynsz ? `cena, czynsz ${money(o.czynsz)}/mies.` : "cena")];
-  else if (cost.known) priceSub = [el("span", {}, cost.parts.length > 1
-      ? cost.parts.map((p) => `${p.label} ${p.estimate ? "ok. " : ""}${fmt.format(p.value)}`).join(" + ")
+  else if (cost.known) priceSub = [el("span", {}, cost.parts.length > 1 || cost.rentUnknown
+      ? cost.parts.map((p) => `${p.label} ${p.estimate ? "ok. " : ""}${fmt.format(p.value)}`).join(" + ") + (cost.rentUnknown ? " + czynsz ?" : o.czynszWliczony ? " (czynsz w cenie)" : "")
       : "wszystko wliczone")];
   else priceSub = [ // starsze oferty: bez szacunku mediów
     el("span", {}, o.czynsz ? `${money(o.cena)} + czynsz ${money(o.czynsz)}` : "najem, czynsz do sprawdzenia"),
     o.realnie ? el("span", {}, `realnie ok. ${o.realnie}`) : null];
   const priceBox = el("div", { class: "price" },
     el("b", {}, isBuy ? money(o.cena) : money(cost.total)),
-    !isBuy && cost.known ? el("span", {}, "miesięcznie, z mediami") : null,
+    !isBuy && cost.known ? el("span", cost.rentUnknown ? { class: "price-warn" } : {}, cost.rentUnknown ? "bez czynszu, do sprawdzenia" : "miesięcznie, z mediami") : null,
     priceSub,
     change ? el("span", { class: change.diff < 0 ? "price-down" : "price-up" },
       `${change.diff < 0 ? "taniej" : "drożej"} o ${money(Math.abs(change.diff))}${change.since ? " od " + shortDate(change.since) : ""}`) : null
@@ -663,9 +663,10 @@ function opinionBox(group) {
   ta.value = o.opinia || "";
   const picked = new Set();
   const reasons = el("div", { class: "reasons" }, REJECT_REASONS.map((r) => {
-    const chip = el("span", { class: "chip", onclick: () => {
+    const chip = el("span", { class: "chip", role: "button", tabindex: "0", "aria-pressed": "false", onclick: () => {
       if (picked.has(r)) picked.delete(r); else picked.add(r);
-      chip.classList.toggle("avoid", picked.has(r));
+      chip.classList.toggle("want", picked.has(r));
+      chip.setAttribute("aria-pressed", String(picked.has(r)));
     } }, r);
     return chip;
   }));

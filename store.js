@@ -4,7 +4,7 @@
 //   spaces/{spaceId}                                  { name, createdAt }
 //   spaces/{spaceId}/profiles/{profileId}             { name, criteria, createdAt, criteriaUpdatedAt, lastReview, archived }
 //   spaces/{spaceId}/profiles/{profileId}/offers/{id} oferta
-import { parseFirebaseConfig } from "./logic.js?v=2026121502";
+import { parseFirebaseConfig } from "./logic.js?v=2026121701";
 
 // Konfigurację czytamy jako tekst, więc działa z "export const" i bez "export" (tak ją podaje Firebase).
 async function loadConfig() {

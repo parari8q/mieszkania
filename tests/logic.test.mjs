@@ -234,6 +234,14 @@ test("pełny koszt miesięczny: najem + czynsz + media w jednej liczbie", () => 
   assert.equal(monthlyCost({ cena: "x", media: "200" }).total, 0);
 });
 
+test("czynsz nieznany jest pokazywany jako brak, a nie jako wliczony", () => {
+  assert.equal(monthlyCost({ cena: 2700, czynsz: 800, media: 200 }).rentUnknown, false);
+  assert.equal(monthlyCost({ cena: 3000, media: 400 }).rentUnknown, true, "brak pola czynsz");
+  assert.equal(monthlyCost({ cena: 3000, czynsz: 0, media: 400 }).rentUnknown, true, "0 bez potwierdzenia");
+  assert.equal(monthlyCost({ cena: 3000, czynsz: 0, czynszWliczony: true, media: 200 }).rentUnknown, false);
+  assert.equal(monthlyCost({ cena: 3500, czynsz: 0, media: 0 }).rentUnknown, false, "media 0 = wszystko wliczone");
+});
+
 test("historia ceny tylko z zapisanych obserwacji", () => {
   assert.equal(priceChange({ cena: 3000 }), null);
   assert.equal(priceChange({ cena: 3000, historiaCen: [{ data: "2026-12-01", cena: 3000 }] }), null);

@@ -205,6 +205,7 @@ textarea.input { min-height: 84px; resize: vertical; }
 .price { text-align: right; }
 .price b { font-family: var(--serif); font-size: 22px; display: block; white-space: nowrap; }
 .price span { color: var(--muted); font-size: 12px; display: block; }
+.price span.price-warn { color: var(--rose); font-weight: 600; }
 .facts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; grid-column: 1 / -1; }
 .fact { font-size: 12px; padding: 3px 9px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); color: var(--text); }
 .fact.warn { background: var(--rose-soft); border-color: var(--rose-line); color: var(--rose); }
