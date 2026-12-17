@@ -78,7 +78,10 @@ export function monthlyCost(o) {
   const parts = [{ label: "najem", value: num(o.cena) }];
   if (num(o.czynsz) > 0) parts.push({ label: "czynsz", value: num(o.czynsz) });
   if (num(o.media) > 0) parts.push({ label: "media", value: num(o.media), estimate: true });
-  return { total: parts.reduce((s, p) => s + p.value, 0), parts, known: isNum(o.media) };
+  // Czynsz nieznany: brak kwoty, a ogłoszenie nie mówi, że jest wliczony (czynszWliczony albo media 0 = wszystko w cenie).
+  // Wtedy suma jest niepełna i strona musi to powiedzieć, zamiast udawać pełny koszt.
+  const rentUnknown = !(num(o.czynsz) > 0) && o.czynszWliczony !== true && o.media !== 0;
+  return { total: parts.reduce((s, p) => s + p.value, 0), parts, known: isNum(o.media), rentUnknown };
 }
 
 /**

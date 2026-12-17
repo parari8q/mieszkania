@@ -88,7 +88,12 @@ test("odrzucenie z powodem i przywrócenie", async () => {
   const first = offers(page).first();
   const title = await first.locator("h3").textContent();
   await first.getByRole("button", { name: "Nie pasuje" }).click();
-  await page.locator(".opinion .chip", { hasText: "Za drogo" }).click();
+  const reason = page.locator(".opinion .chip", { hasText: "Za drogo" });
+  await reason.click();
+  // wybrany powód jest zaznaczony na zielono, a nie przekreślony
+  assert.match(await reason.getAttribute("class"), /\bwant\b/);
+  assert.equal(await reason.getAttribute("aria-pressed"), "true");
+  assert.notEqual(await reason.evaluate((n) => getComputedStyle(n).textDecorationLine), "line-through");
   await page.locator(".opinion textarea").fill("ciemna kuchnia");
   await page.getByRole("button", { name: "Odrzuć ofertę" }).click();
   assert.equal(await offers(page).count(), 2);
@@ -654,5 +659,25 @@ test("zgłoszenie błędu: wysłanie z Ustawień, lista ze statusem, dane techni
   assert.ok(saved.bledy.some((b) => b.includes("testowy wyjątek")));
   const sw = await page.evaluate(() => document.documentElement.scrollWidth);
   assert.ok(sw <= 390, "bez poziomego przewijania na telefonie");
+  await page.context().close();
+});
+
+test("oferta bez kwoty czynszu pokazuje, że koszt jest bez czynszu", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await page.evaluate(() => {
+    const d = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const sp = Object.values(d.spaces)[0];
+    const prof = Object.values(sp.profiles)[0];
+    const o = Object.values(prof.offers)[0];
+    delete o.czynsz; o.media = 300; o.cena = 3000;
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(d));
+  });
+  await page.reload(); await page.locator(".offer").first().waitFor();
+  const warn = page.locator(".price-warn");
+  assert.equal(await warn.count(), 1);
+  assert.match(await warn.textContent(), /bez czynszu/);
+  assert.match(await warn.locator("xpath=..").textContent(), /czynsz \?/);
+  assert.deepEqual(page.errors, []);
   await page.context().close();
 });
