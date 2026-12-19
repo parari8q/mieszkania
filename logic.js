@@ -276,20 +276,27 @@ export const isValidProfileId = (id) => typeof id === "string" && /^[a-z0-9]{8,4
 
 
 /* ---------- harmonogram i wyszukiwanie ---------- */
-// Zaplanowane zadanie w Claude zagląda do bazy co godzinę w tych godzinach (czas polski, ok. 7 minut po pełnej).
-export const SCHEDULE_HOURS = [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+// Przegląd (GitHub Action z oceną przez Gemini) rusza co 6 godzin o tych porach (czas polski, kilka minut po pełnej).
+export const SCHEDULE_HOURS = [7, 13, 19];
+
+/** Zapisana godzina → pora przeglądu, która ją obsłuży (starsze profile mają dowolne godziny 7–22). */
+export function slotHour(h) {
+  const n = Number(h);
+  if (!Number.isFinite(n) || n < 7 || n > 22) return null;
+  return SCHEDULE_HOURS.find((x) => x >= n) ?? SCHEDULE_HOURS[SCHEDULE_HOURS.length - 1];
+}
 export const WEEKDAYS = ["Pn", "Wt", "Śr", "Cz", "Pt", "So", "Nd"]; // 1..7 jak ISO
 const TZ = "Europe/Warsaw";
 
 export function defaultSchedule() {
-  return { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], hour: 15 };
+  return { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], hour: 13 };
 }
 
 export function normalizeSchedule(s) {
   const d = defaultSchedule();
   if (!s || typeof s !== "object") return d;
   const days = Array.isArray(s.days) ? [...new Set(s.days.map(Number).filter((x) => x >= 1 && x <= 7))].sort() : d.days;
-  const hour = SCHEDULE_HOURS.includes(Number(s.hour)) ? Number(s.hour) : d.hour;
+  const hour = slotHour(s.hour) ?? d.hour;
   return { enabled: s.enabled !== false, days, hour };
 }
 

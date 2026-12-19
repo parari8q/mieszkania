@@ -1,0 +1,58 @@
+name: Przegląd ofert
+
+# Co 6 godzin: 7:07, 13:07 i 19:07 czasu polskiego. GitHub liczy cron w UTC, więc są dwie linie
+# (zima UTC+1, lato UTC+2); skrypt pomija tę, która w danej porze roku nie wypada o 7, 13 albo 19.
+on:
+  schedule:
+    - cron: "7 6,12,18 * * *"   # zima
+    - cron: "7 5,11,17 * * *"   # lato
+  workflow_dispatch:
+    inputs:
+      wszystkie:
+        description: "Przeszukaj wszystkie profile od razu (nie tylko zlecone i z harmonogramu)"
+        type: boolean
+        default: false
+      proba:
+        description: "Próba bez zapisu do bazy i bez Gemini"
+        type: boolean
+        default: false
+
+concurrency:
+  group: przeglad
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  przeglad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Pamięć ocenionych ofert
+        uses: actions/cache/restore@v4
+        with:
+          path: .seen.json
+          key: seen-${{ github.run_id }}
+          restore-keys: seen-
+      - name: Przegląd
+        env:
+          FIREBASE_PROJECT: wyszukiwarka-mieszkan
+          FIREBASE_API_KEY: AIzaSyCWPm4HBU9b2oIuamit9ocsZz8tlOM3mSs
+          SPACE_ID: ${{ secrets.SPACE_ID }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          SEEN_FILE: .seen.json
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          FORCE_ALL: ${{ inputs.wszystkie && '1' || '' }}
+        run: python3 agent/przeglad.py ${{ inputs.proba && '--dry-run' || '' }}
+      - name: Zapis pamięci ocenionych ofert
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .seen.json
+          key: seen-${{ github.run_id }}

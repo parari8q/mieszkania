@@ -1,7 +1,7 @@
 import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer,
   watchReports, addReport
-} from "./store.js?v=2026121701";
+} from "./store.js?v=2026121901";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, buildingYear, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
@@ -10,7 +10,7 @@ import {
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings,
   strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES,
   REPORT_LABELS, REPORT_MAX, reportStatus, buildReport, sortReports
-} from "./logic.js?v=2026121701";
+} from "./logic.js?v=2026121901";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
@@ -486,7 +486,8 @@ function searchPanel(first) {
   const sched = normalizeSchedule(p.criteria.schedule);
   const next = describeRun(nextRun(sched, now), now);
   const h = warsawParts(now).hour;
-  const startsWhen = h >= SCHEDULE_HOURS[0] && h < SCHEDULE_HOURS[SCHEDULE_HOURS.length - 1] ? "w ciągu godziny" : `jutro około ${SCHEDULE_HOURS[0]}:10`;
+  const nextSlot = SCHEDULE_HOURS.find((x) => x > h);
+  const startsWhen = nextSlot ? `około ${nextSlot}:10` : `jutro około ${SCHEDULE_HOURS[0]}:10`;
 
   const btn = el("button", {
     class: "btn btn-primary" + (first ? "" : " btn-sm"),
@@ -514,9 +515,9 @@ function searchPanel(first) {
     return el("div", { class: "card first-search" },
       el("h2", {}, "Pierwsze wyszukiwanie"),
       el("p", {}, st.kind === "idle"
-        ? `Ustaw kryteria profilu „${p.name || ""}”, a potem kliknij przycisk. Przegląd przejdzie przez najnowsze ogłoszenia na OLX i Otodom i dopisze tu najlepiej pasujące.`
+        ? `Ustaw kryteria profilu „${p.name || ""}”, a potem kliknij przycisk. Przegląd przejdzie przez najnowsze ogłoszenia na OLX, Otodom i Adresowo i dopisze tu najlepiej pasujące.`
         : status),
-      st.kind === "idle" ? el("p", { class: "hint" }, `Wyszukiwanie ruszy ${startsWhen} (przegląd działa między ${SCHEDULE_HOURS[0]}:00 a ${SCHEDULE_HOURS[SCHEDULE_HOURS.length - 1]}:00). ${next ? "Potem automatycznie: " + next + "." : ""}`) : null,
+      st.kind === "idle" ? el("p", { class: "hint" }, `Wyszukiwanie ruszy ${startsWhen} (przegląd rusza co 6 godzin: ${SCHEDULE_HOURS.map((x) => x + ":00").join(", ")}). ${next ? "Potem automatycznie: " + next + "." : ""}`) : null,
       el("div", { class: "first-actions" }, btn, toSchedule));
   }
   const note = st.kind === "idle" && p.lastReviewNote
@@ -920,7 +921,7 @@ function renderAbout() {
     el("div", { class: "section-head" }, el("h1", {}, "Jak to działa")),
     el("div", { class: "card" },
       el("h2", {}, "Codzienny przegląd"),
-      el("p", {}, "W wybrane dni o wybranej godzinie (zakładka Kryteria, Harmonogram) albo po kliknięciu „Wyszukaj teraz” przegląd czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX i Otodom, otwiera pasujące i dopisuje do 10 najlepszych do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
+      el("p", {}, "Przegląd rusza co 6 godzin (7:00, 13:00, 19:00). W wybrane dni o wybranej porze (zakładka Kryteria, Harmonogram) albo przy najbliższym przeglądzie po kliknięciu „Wyszukaj teraz” czyta Twoje kryteria, przechodzi przez najnowsze ogłoszenia na OLX, Otodom i Adresowo, otwiera pasujące, ocenia je (model Gemini) i dopisuje najlepsze do zakładki Oferty. Przy każdej ofercie są najważniejsze informacje i pytania, które warto zadać właścicielowi."),
       el("p", {}, "Każda osoba może mieć swój profil z własnymi kryteriami, ofertami i ocenami. Przegląd szuka dla każdego profilu osobno, a profil wybierasz na górze strony."),
       el("p", {}, "Gdy odrzucisz ofertę i napiszesz dlaczego, powtarzające się powody trafią do listy Czego unikać, a podobne oferty nie będą już dodawane. Przy pierwszym wyszukiwaniu każdego dnia przegląd sprawdza też, czy zapisane ogłoszenia są wciąż aktualne, a nieaktualne przenosi do zakładki Nieaktualne.")
     ),
