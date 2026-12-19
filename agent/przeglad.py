@@ -200,11 +200,13 @@ def olx_ad(ad):
 
 
 def olx_list(url):
-    status, _, text = fetch(url)
+    status, final, text = fetch(url)
     d = olx_state(text) if status == 200 else None
     if not d:
-        raise RuntimeError(f"HTTP {status}")
+        raise RuntimeError(f"HTTP {status}, {len(text)} znaków, znacznik {'__PRERENDERED_STATE__' in text}, {final}")
     ads = ((d.get("listing") or {}).get("listing") or {}).get("ads") or []
+    if not ads:
+        raise RuntimeError(f"brak ogłoszeń w danych strony ({list(d.get('listing') or {})[:8]})")
     return [x for x in (olx_ad(a) for a in ads) if x]
 
 
@@ -230,14 +232,18 @@ def adresowo_list(url):
             vals[unit.strip()] = n
         after = text[m.end():m.end() + 800]
         spans = re.findall(r'<span class="line-clamp-1[^"]*">([^<]*)</span>', after)
-        place = html.unescape(spans[0]).strip() if spans else ""
+        spans = [html.unescape(x).strip() for x in spans[:2]]
+        place = spans[0] if spans else ""
+        street = spans[1] if len(spans) > 1 else ""
+        if place == "Warszawa" and street and not re.match(r"(ul|al|pl|os)\.?\s", street, re.I):
+            place, street = "Warszawa " + street, ""  # bez ulicy: w drugiej linii jest dzielnica
         code = slug.rsplit("-", 1)[-1]
         out.append({
             "id": "adresowo-" + code, "serwis": "Adresowo", "link": "https://adresowo.pl" + path, "tytul": place,
             "cena": to_int(vals.get("zł")), "czynsz": None, "metraz": to_float(vals.get("m²")),
             "pokoje": to_int(vals.get("pok.")), "pietro": None,
             "dzielnica": place.replace("Warszawa", "").strip(),
-            "ulica": html.unescape(spans[1]).strip() if len(spans) > 1 else "",
+            "ulica": street,
             "utworzono": None, "odswiezono": None, "prywatnie": None, "promowane": False,
             "bezPosrednikow": "bez pośredników" in after,
         })
