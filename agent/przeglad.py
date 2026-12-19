@@ -754,6 +754,8 @@ def review_profile(p, now, seen):
         dup = next((e for e in offers if same_flat(rec, e)), None)
         if dup:
             report_dupes.append((dup["id"], rec))
+        elif any(same_flat(rec, f[0]) for f in fresh_ones):
+            continue  # to samo mieszkanie drugi raz w tym przeglądzie (inny agent lub portal): zostaje pierwsze
         else:
             fresh_ones.append((rec, v, ids))
     for oid, rec in report_dupes:

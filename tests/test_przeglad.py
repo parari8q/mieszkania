@@ -247,7 +247,8 @@ class ReviewTests(unittest.TestCase):
                        offer(id="otodom-ID1"), offer(id="otodom-ID2", pokoje=1),
                        offer(id="otodom-ID3", ulica="ul. Puławska 10", cena=3050, metraz=45.5),
                        offer(id="otodom-ID4", utworzono="2026-12-01T08:00:00Z")],
-            "OLX": [offer(id="olx-ID5", serwis="OLX", opis="Ładne"), offer(id="olx-ID6", serwis="OLX", opis="Do remontu")],
+            "OLX": [offer(id="olx-ID5", serwis="OLX", opis="Ładne"), offer(id="olx-ID6", serwis="OLX", opis="Do remontu"),
+                    offer(id="olx-ID7", serwis="OLX", opis="Ładne", ulica="ul. Inna 5")],  # to samo co olx-ID5
             "Adresowo": None,
         }
         self.tmp = tempfile.mkdtemp()
@@ -298,6 +299,7 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(offers["olx-ID5"]["strategie"], ["main"])
         self.assertEqual(offers["otodom-ID0"]["takzeNa"], [{"serwis": "Otodom", "link": "https://example.pl/otodom-ID3"}])
         self.assertNotIn("otodom-ID3", offers, "duplikat nie zajmuje miejsca w limicie")
+        self.assertNotIn("olx-ID7", offers, "to samo mieszkanie dwa razy w jednym przeglądzie")
         self.assertEqual(offers["otodom-ID0"]["cena"], 2900, "zmiana ceny znanej oferty")
         self.assertEqual(offers["otodom-ID0"]["historiaCen"][-1]["cena"], 2900)
         self.assertEqual(seen["ania12345678"]["olx-ID6"]["r"], "do remontu")
