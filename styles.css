@@ -344,3 +344,32 @@ textarea.input { min-height: 84px; resize: vertical; }
 .report-w-trakcie .report-badge { background: var(--rose-soft); color: var(--rose); }
 .report-naprawione .report-badge { background: var(--sage); color: #fff; }
 .report-nie-blad .report-badge { background: var(--bg); color: var(--muted); }
+
+/* nieaktywny profil */
+.chip-status { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; padding: 2px 7px; border-radius: 999px; background: var(--rose-soft); color: var(--rose); }
+.profile-chip.is-active .chip-status { background: rgba(255,255,255,.22); color: #fff; }
+.inactive-banner { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin: 0 0 18px; padding: 14px 18px; border: 1px solid var(--rose-line); border-left: 4px solid var(--rose); border-radius: var(--radius); background: var(--rose-soft); }
+.inactive-banner b { font-family: var(--serif); font-size: 17px; color: var(--rose); }
+.inactive-banner p { margin: 4px 0 0; font-size: 14px; max-width: 62ch; }
+.inactive-actions { display: flex; gap: 8px; flex-shrink: 0; }
+
+/* filtry ofert */
+.toolbar-selects { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.filter-btn.is-on { background: var(--sage-soft); border-color: var(--sage); color: var(--sage-dark); }
+.filters { padding: 16px 18px; margin: -4px 0 14px; display: flex; flex-direction: column; gap: 14px; }
+.filter-grid { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: flex-start; }
+.filter-grid .field { flex: 1 1 150px; min-width: 0; }
+.filter-grid .field:has(.segmented) { flex: 0 1 auto; }
+.filter-grid .segmented { align-self: flex-start; flex-wrap: wrap; }
+.filters .reasons { display: flex; gap: 6px; flex-wrap: wrap; }
+.filters .chip { cursor: pointer; font: inherit; font-size: 13px; }
+.filter-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
+.filter-checks { display: flex; gap: 18px; flex-wrap: wrap; }
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--sage); }
+.filter-summary { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: -4px 0 14px; padding: 6px 6px 6px 14px; border-radius: 10px; background: var(--sage-soft); color: var(--sage-dark); font-size: 13px; }
+@media (max-width: 720px) {
+  .toolbar-selects { width: 100%; }
+  .toolbar-selects select { flex: 1; width: auto; }
+  .inactive-actions { width: 100%; }
+}

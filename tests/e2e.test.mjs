@@ -681,3 +681,106 @@ test("oferta bez kwoty czynszu pokazuje, że koszt jest bez czynszu", async () =
   assert.deepEqual(page.errors, []);
   await page.context().close();
 });
+
+test("nieaktywny profil: status, wyraźny komunikat, wznowienie i wyłączenie w Ustawieniach", async () => {
+  const page = await newPage();
+  await page.clock.install({ time: new Date("2027-01-20T12:00:00Z") });
+  await createSpace(page);
+  const id = new URL(page.url()).searchParams.get("s");
+  await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const prof = Object.values(data.spaces[id].profiles)[0];
+    prof.doc.createdAt = "2027-01-05T10:00:00Z";
+    prof.doc.lastActivityAt = "2027-01-10T10:00:00Z";
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+  }, id);
+  await page.reload();
+  const banner = page.locator(".inactive-banner");
+  await banner.waitFor();
+  assert.match(await banner.textContent(), /jest nieaktywny.*Od 10 dni nic tu nie zmieniono.*wstrzymane/);
+  assert.match(await page.locator(".profile-chip.is-active").textContent(), /nieaktywny/);
+  assert.match(await page.locator(".search-bar").textContent(), /wstrzymane \(profil nieaktywny\)/);
+
+  // ocena oferty to zmiana: profil wraca do aktywnych
+  await offers(page).first().getByRole("button", { name: /Podoba mi się/ }).click();
+  await page.waitForFunction(() => !document.querySelector(".inactive-banner"));
+  assert.equal(await page.locator(".chip-status").count(), 0);
+
+  // znowu nieaktywny, tym razem przycisk „Wznów wyszukiwanie”
+  await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    Object.values(data.spaces[id].profiles)[0].doc.lastActivityAt = "2027-01-10T10:00:00Z";
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+  }, id);
+  await page.reload();
+  await banner.getByRole("button", { name: "Wznów wyszukiwanie" }).click();
+  await page.waitForFunction(() => !document.querySelector(".inactive-banner"));
+  assert.match(await page.locator(".search-bar").textContent(), /Zlecono/);
+
+  // wyłączenie w Ustawieniach
+  await page.evaluate((id) => {
+    const data = JSON.parse(localStorage.getItem("mieszkania-demo-v2"));
+    const doc = Object.values(data.spaces[id].profiles)[0].doc;
+    doc.lastActivityAt = "2027-01-10T10:00:00Z"; delete doc.searchRequestedAt;
+    localStorage.setItem("mieszkania-demo-v2", JSON.stringify(data));
+  }, id);
+  await page.reload();
+  await banner.getByRole("button", { name: "Ustawienia" }).click();
+  const card = page.locator("#inactivity");
+  assert.match(await card.textContent(), /nieaktywny: wyszukiwanie wstrzymane \(10 dni bez zmian\)/);
+  await card.getByRole("button", { name: "Nie wstrzymuj" }).click();
+  await page.waitForFunction(() => /nie wstrzymuje się/.test(document.querySelector("#inactivity").textContent));
+  await page.locator('.tab[data-view="offers"]').click();
+  assert.equal(await banner.count(), 0);
+  const crit = await page.evaluate((id) => Object.values(JSON.parse(localStorage.getItem("mieszkania-demo-v2")).spaces[id].profiles)[0].doc.criteria, id);
+  assert.equal(crit.pauseInactive, false);
+  assert.ok(crit.rent && crit.schedule, "reszta kryteriów została");
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("filtry ofert: dzielnica, bez pośrednika, cena, licznik, pamięć i czyszczenie", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  assert.equal(await offers(page).count(), 3);
+  await page.getByRole("button", { name: "Filtry", exact: true }).click();
+  const panel = page.locator(".filters");
+  await panel.getByRole("button", { name: "Bielany" }).click();
+  assert.equal(await offers(page).count(), 1);
+  assert.match(await offers(page).first().textContent(), /Bielany/);
+  await panel.getByRole("button", { name: "Bielany" }).click();
+  await panel.getByLabel("Bez pośrednika").check();
+  assert.equal(await offers(page).count(), 1);
+  await panel.getByLabel("Bez pośrednika").uncheck();
+  await panel.getByLabel("Miesięcznie do (zł)").fill("3700");
+  await panel.getByLabel("Miesięcznie do (zł)").press("Enter");
+  // pełne koszty: Bemowo 3700, Bielany 3350, Śródmieście 3550
+  await page.waitForFunction(() => document.querySelectorAll(".offer").length === 3);
+  await page.locator(".filters").getByLabel("Miesięcznie do (zł)").fill("3600");
+  await page.locator(".filters").getByLabel("Miesięcznie do (zł)").press("Enter");
+  await page.waitForFunction(() => document.querySelectorAll(".offer").length === 2);
+  assert.match(await statusTab(page, "Do oceny").textContent(), /\(2\)/);
+  await page.locator(".filters").getByRole("button", { name: "Gotowe" }).click();
+  assert.match(await page.locator(".filter-summary").textContent(), /do 3600 zł\/mies\./);
+  assert.match(await page.locator(".filter-btn").textContent(), /Filtry \(1\)/);
+  await page.reload();
+  await offers(page).first().waitFor();
+  assert.equal(await offers(page).count(), 2, "filtry zostają po odświeżeniu");
+  await page.locator(".filter-summary").getByRole("button", { name: "Wyczyść" }).click();
+  assert.equal(await offers(page).count(), 3);
+  assert.equal(await page.locator(".filter-summary").count(), 0);
+  assert.deepEqual(page.errors, []);
+  await page.context().close();
+});
+
+test("filtry: brak wyników pokazuje przycisk czyszczenia", async () => {
+  const page = await newPage();
+  await createSpace(page);
+  await page.getByRole("button", { name: "Filtry", exact: true }).click();
+  await page.locator(".filters").getByLabel("Metraż od (m²)").fill("200");
+  await page.locator(".filters").getByLabel("Metraż od (m²)").press("Enter");
+  await page.getByText("Nic nie pasuje do filtrów").waitFor();
+  await page.locator(".empty").getByRole("button", { name: "Wyczyść filtry" }).click();
+  assert.equal(await offers(page).count(), 3);
+  await page.context().close();
+});
