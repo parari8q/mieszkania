@@ -252,7 +252,11 @@ def adresowo_list(url):
 
 def list_urls(mode, criteria):
     """Adresy list do przejrzenia: Otodom i OLX z kryteriów profilu, Adresowo stałe."""
-    urls = [(u["serwis"], u["url"]) for u in fs.build_urls(criteria)]
+    urls = [(u["serwis"], u["url"]) for u in fs.build_urls(criteria) if u["serwis"] == "Otodom"]
+    # OLX z filtrami w adresie wysyła stronę bez danych ogłoszeń, więc bierzemy najnowsze bez filtrów i filtrujemy sami
+    kind = "sprzedaz" if mode == "kupno" else "wynajem"
+    olx = f"https://www.olx.pl/nieruchomosci/mieszkania/{kind}/warszawa/?search%5Border%5D=created_at:desc"
+    urls += [("OLX", olx + (f"&page={n}" if n > 1 else "")) for n in (1, 2, 3)]
     if mode == "kupno":
         rooms = max(2, min(4, int(fs.num(criteria.get("roomsMin")) or 2)))
         urls += [("Adresowo", f"https://adresowo.pl/mieszkania/warszawa/fp{r}") for r in range(rooms, 5)]
@@ -856,7 +860,7 @@ def check_lists():
     ok = True
     for mode, crit in (("wynajem", {"mode": "wynajem", "roomsMin": 2, "rent": {"maxTotal": 4500}}),
                        ("kupno", {"mode": "kupno", "roomsMin": 2, "buy": {"maxPrice": 1100000}})):
-        for serwis, url in list_urls(mode, crit)[::2]:
+        for serwis, url in list_urls(mode, crit):
             items = get_list(serwis, url)
             n = len(items or [])
             filled = {k: sum(1 for o in items or [] if o.get(k) not in (None, "", 0)) for k in ("cena", "metraz", "pokoje", "dzielnica", "utworzono")}
