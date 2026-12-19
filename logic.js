@@ -472,3 +472,80 @@ export function buildReport({ opis, gdzie, profil, wersja, urzadzenie, ekran, bl
 
 // Najnowsze najpierw.
 export const sortReports = (list) => [...list].sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+
+/* ---------- nieaktywne profile ---------- */
+// Profil, w którym przez INACTIVE_DAYS dni nikt niczego nie zmienił (oceny, statusy, kryteria, „Wyszukaj”),
+// dostaje status „nieaktywny” i automatyczne wyszukiwanie dla niego się wstrzymuje.
+// Wyłącza się to w Ustawieniach per profil (criteria.pauseInactive = false).
+// Ta sama reguła jest w agent/firestore.py (due_reason).
+export const INACTIVE_DAYS = 7;
+// Bezczynności sprzed wprowadzenia tej funkcji nie liczymy (stare profile nie mają lastActivityAt).
+export const INACTIVITY_SINCE = "2026-12-19T00:00:00Z";
+
+/** Ostatnia zmiana w profilu zrobiona przez człowieka (Date). */
+export function lastActivity(profile) {
+  const t = Math.max(ts(INACTIVITY_SINCE), ts(profile?.lastActivityAt), ts(profile?.criteriaUpdatedAt),
+    ts(profile?.searchRequestedAt), ts(profile?.createdAt));
+  return new Date(t);
+}
+
+export const pausesWhenInactive = (profile) => profile?.criteria?.pauseInactive !== false;
+
+/**
+ * Stan aktywności profilu:
+ *  { enabled, inactive, idleDays (pełne dni bez zmian), daysLeft (do wstrzymania), last (Date) }
+ */
+export function activityState(profile, now = new Date()) {
+  const last = lastActivity(profile);
+  const idleMs = Math.max(0, now.getTime() - last.getTime());
+  const idleDays = Math.floor(idleMs / 86400000);
+  const enabled = pausesWhenInactive(profile);
+  const inactive = enabled && idleMs >= INACTIVE_DAYS * 86400000;
+  return { enabled, inactive, idleDays, daysLeft: Math.max(0, INACTIVE_DAYS - idleDays), last };
+}
+
+/** Czy zapisać lastActivityAt: nie częściej niż raz na godzinę. */
+export const needsActivityTouch = (profile, now = new Date()) =>
+  now.getTime() - ts(profile?.lastActivityAt) > 60 * 60e3;
+
+/* ---------- filtry ofert ---------- */
+export const EMPTY_FILTERS = { districts: [], maxPrice: null, minArea: null, minRooms: null, balcony: false, privateOnly: false, source: "" };
+
+/** Uporządkowane filtry (z localStorage mogą przyjść śmieci). */
+export function normalizeFilters(f) {
+  const pos = (v) => { const n = Number(v); return v !== null && v !== "" && isFinite(n) && n > 0 ? n : null; };
+  return {
+    districts: Array.isArray(f?.districts) ? f.districts.filter((d) => typeof d === "string" && d).slice(0, 30) : [],
+    maxPrice: pos(f?.maxPrice), minArea: pos(f?.minArea), minRooms: pos(f?.minRooms),
+    balcony: f?.balcony === true, privateOnly: f?.privateOnly === true,
+    source: typeof f?.source === "string" ? f.source : ""
+  };
+}
+
+/** Ile filtrów jest włączonych (do licznika na przycisku). */
+export function activeFilterCount(f) {
+  const n = normalizeFilters(f);
+  return (n.districts.length ? 1 : 0) + (n.maxPrice ? 1 : 0) + (n.minArea ? 1 : 0) + (n.minRooms ? 1 : 0)
+    + (n.balcony ? 1 : 0) + (n.privateOnly ? 1 : 0) + (n.source ? 1 : 0);
+}
+
+/** Oferty spełniające filtry. Cena: przy wynajmie pełny koszt miesięczny, przy kupnie cena. */
+export function applyFilters(offers, f, mode) {
+  const n = normalizeFilters(f);
+  return offers.filter((o) => {
+    if (n.districts.length && !n.districts.includes(o.dzielnica || "")) return false;
+    if (n.maxPrice && totalCost(o, mode) > n.maxPrice) return false;
+    if (n.minArea && !(Number(o.metraz) >= n.minArea)) return false;
+    if (n.minRooms && !(Number(o.pokoje) >= n.minRooms)) return false;
+    if (n.balcony && !o.balkon) return false;
+    if (n.privateOnly && o.prywatnie !== true) return false;
+    if (n.source && String(o.serwis || "").toLowerCase() !== n.source.toLowerCase()) return false;
+    return true;
+  });
+}
+
+/** Wartości do wyboru w filtrach: dzielnice i portale obecne w ofertach, alfabetycznie. */
+export function filterOptions(offers) {
+  const uniq = (xs) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b, "pl"));
+  return { districts: uniq(offers.map((o) => o.dzielnica)), sources: uniq(offers.map((o) => o.serwis)) };
+}

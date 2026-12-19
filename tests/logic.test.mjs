@@ -366,3 +366,66 @@ test("buildingYear opisuje rok budowy i odrzuca nierealne wartości", () => {
   assert.equal(buildingYear({ rokBudowy: "1936" }, NOW), "budynek z 1936");
   for (const bad of [undefined, null, 0, "", "lata 70.", 1500, 2099, 1975.5]) assert.equal(buildingYear({ rokBudowy: bad }, NOW), null);
 });
+
+/* ---------- nieaktywne profile ---------- */
+import { activityState, lastActivity, needsActivityTouch, INACTIVE_DAYS, INACTIVITY_SINCE } from "../logic.js";
+
+test("profil bez zmian przez 7 dni jest nieaktywny", () => {
+  const p = { lastActivityAt: "2027-01-01T10:00:00Z", criteria: {} };
+  assert.equal(INACTIVE_DAYS, 7);
+  let a = activityState(p, new Date("2027-01-06T10:00:00Z"));
+  assert.deepEqual([a.inactive, a.idleDays, a.daysLeft], [false, 5, 2]);
+  a = activityState(p, new Date("2027-01-08T10:00:00Z"));
+  assert.deepEqual([a.inactive, a.idleDays], [true, 7]);
+  // dowolna zmiana człowieka odnawia aktywność
+  assert.equal(activityState({ ...p, criteriaUpdatedAt: "2027-01-07T10:00:00Z" }, new Date("2027-01-08T10:00:00Z")).inactive, false);
+  assert.equal(activityState({ ...p, searchRequestedAt: "2027-01-07T10:00:00Z" }, new Date("2027-01-08T10:00:00Z")).inactive, false);
+  // przegląd (lastReviewAt) się nie liczy
+  assert.equal(activityState({ ...p, lastReviewAt: "2027-01-07T10:00:00Z" }, new Date("2027-01-08T10:00:00Z")).inactive, true);
+});
+
+test("wstrzymywanie można wyłączyć, a stare profile liczą się od wprowadzenia funkcji", () => {
+  const off = { lastActivityAt: "2027-01-01T10:00:00Z", criteria: { pauseInactive: false } };
+  const a = activityState(off, new Date("2027-03-01T10:00:00Z"));
+  assert.equal(a.enabled, false); assert.equal(a.inactive, false);
+  assert.equal(lastActivity({ createdAt: "2026-10-01T10:00:00Z" }).toISOString(), new Date(INACTIVITY_SINCE).toISOString());
+  assert.equal(activityState({}, new Date("2026-12-25T10:00:00Z")).inactive, false);
+});
+
+test("aktywność zapisujemy najwyżej raz na godzinę", () => {
+  const now = new Date("2027-01-01T12:00:00Z");
+  assert.equal(needsActivityTouch({}, now), true);
+  assert.equal(needsActivityTouch({ lastActivityAt: "2027-01-01T11:30:00Z" }, now), false);
+  assert.equal(needsActivityTouch({ lastActivityAt: "2027-01-01T10:30:00Z" }, now), true);
+});
+
+/* ---------- filtry ofert ---------- */
+import { applyFilters, normalizeFilters, activeFilterCount, filterOptions, EMPTY_FILTERS } from "../logic.js";
+
+const F_OFFERS = [
+  { id: "a", dzielnica: "Mokotów", cena: 3000, czynsz: 600, media: 200, metraz: 45, pokoje: 2, balkon: true, prywatnie: true, serwis: "OLX" },
+  { id: "b", dzielnica: "Wola", cena: 2800, czynsz: 500, media: 0, metraz: 38, pokoje: 2, balkon: false, prywatnie: false, serwis: "Otodom" },
+  { id: "c", dzielnica: "Ochota", cena: 3400, czynsz: 700, metraz: 55, pokoje: 3, balkon: true, serwis: "Otodom" }
+];
+const ids = (xs) => xs.map((o) => o.id);
+
+test("filtry: każdy z osobna i razem", () => {
+  assert.deepEqual(ids(applyFilters(F_OFFERS, EMPTY_FILTERS, "wynajem")), ["a", "b", "c"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { maxPrice: 3500 }, "wynajem")), ["b"]); // pełny koszt: 3800, 3300, 4100
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { maxPrice: 3000 }, "kupno")), ["a", "b"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { minArea: 40 }, "wynajem")), ["a", "c"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { minRooms: 3 }, "wynajem")), ["c"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { districts: ["Wola", "Ochota"] }, "wynajem")), ["b", "c"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { balcony: true, privateOnly: true }, "wynajem")), ["a"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { source: "otodom" }, "wynajem")), ["b", "c"]);
+  assert.deepEqual(ids(applyFilters(F_OFFERS, { source: "Otodom", balcony: true, minRooms: 2 }, "wynajem")), ["c"]);
+});
+
+test("filtry: porządkowanie śmieci i licznik", () => {
+  assert.deepEqual(normalizeFilters(null), EMPTY_FILTERS);
+  const n = normalizeFilters({ maxPrice: "abc", minArea: "-5", minRooms: "2", districts: ["Wola", 7, ""], balcony: "tak" });
+  assert.deepEqual([n.maxPrice, n.minArea, n.minRooms, n.districts, n.balcony], [null, null, 2, ["Wola"], false]);
+  assert.equal(activeFilterCount(EMPTY_FILTERS), 0);
+  assert.equal(activeFilterCount({ maxPrice: 3000, districts: ["Wola", "Ochota"], privateOnly: true }), 3);
+  assert.deepEqual(filterOptions(F_OFFERS), { districts: ["Mokotów", "Ochota", "Wola"], sources: ["OLX", "Otodom"] });
+});

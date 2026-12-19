@@ -35,6 +35,11 @@ Harmonogram (dni i pora: 7, 13 albo 19) ustawia się osobno dla każdego profilu
 
 Skrypt `agent/przeglad.py` sam pobiera najnowsze ogłoszenia z Otodom, OLX i Adresowo, odsiewa je po liczbach (cena, pokoje, metraż, dzielnice, świeżość), a resztę ocenia model Gemini przez API według `agent/OCENA.md` (pasuje czy nie, podsumowanie, uwagi, czerwone flagi, okolica, media). Raz dziennie sprawdza też aktualność zapisanych ofert i dopisuje do *Czego unikać* powtarzające się powody odrzuceń. Odrzucone oferty pamięta przez 10 dni (cache Actions), żeby nie oceniać ich drugi raz.
 
+**Nieaktywne profile.** Gdy w profilu przez 7 dni nikt niczego nie zmieni (oceny, odrzucenia, kryteria, nazwa, „Wyszukaj teraz”), aplikacja pokazuje przy nim status *nieaktywny* i wyraźny komunikat z przyciskiem *Wznów wyszukiwanie*, a `due` pomija go w harmonogramie. Każda zmiana albo kliknięcie *Wznów* przywraca profil. W *Ustawieniach* (karta *Nieaktywne profile*) można to wyłączyć dla każdego profilu (`criteria.pauseInactive = false`). Aktywność zapisuje się w polu `lastActivityAt` profilu (wymaga opublikowania aktualnych `firestore.rules`).
+
+**Filtry ofert.** Przycisk *Filtry* w zakładce *Oferty*: koszt miesięczny/cena do, metraż od, pokoje, dzielnice, portal, balkon, bez pośrednika. Filtry pamięta każde urządzenie osobno dla każdego profilu.
+
+
 Sekrety repozytorium (Settings → Secrets and variables → Actions): `GEMINI_API_KEY` (klucz z Google AI Studio, wystarcza darmowy limit) i `SPACE_ID` (identyfikator `s` z linku). Opcjonalnie zmienna `GEMINI_MODEL`; bez niej skrypt próbuje po kolei kilku modeli Flash. Ręcznie: Actions → *Przegląd ofert* → *Run workflow* (opcja „wszystkie” przeszukuje od razu każdy profil, „próba” niczego nie zapisuje). Log jest publiczny, więc skrypt nie wypisuje nazw profili.
 
 ### 5. Zgłoszenia błędów

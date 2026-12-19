@@ -1,7 +1,7 @@
 import {
   DEMO, createSpace, saveSpace, watchSpace, watchProfiles, createProfile, saveProfile, watchOffers, updateOffer,
   watchReports, addReport
-} from "./store.js?v=2026121901";
+} from "./store.js?v=2026121902";
 import {
   DISTRICTS, defaultCriteria, mergeDefaults, daysSince, pricePerM2, buildingYear, statusOf, countByStatus,
   filterOffers, sortOffers, nextDistrictState, addAvoid, buildRejectOpinion, safeUrl, randomId, isValidSpaceId,
@@ -9,8 +9,10 @@ import {
   SCHEDULE_HOURS, WEEKDAYS, normalizeSchedule, nextRun, describeRun, searchState, everReviewed, warsawParts,
   monthlyCost, priceChange, flagsOf, groupDuplicates, otherListings,
   strategiesOf, offerStrategies, newStrategy, MAIN_STRATEGY, MAIN_STRATEGY_NAME, MAX_STRATEGIES,
-  REPORT_LABELS, REPORT_MAX, reportStatus, buildReport, sortReports
-} from "./logic.js?v=2026121901";
+  REPORT_LABELS, REPORT_MAX, reportStatus, buildReport, sortReports,
+  INACTIVE_DAYS, activityState, needsActivityTouch,
+  normalizeFilters, activeFilterCount, applyFilters, filterOptions, EMPTY_FILTERS
+} from "./logic.js?v=2026121902";
 
 /* ---------- stałe ---------- */
 const REJECT_REASONS = ["Za drogo", "Za małe", "Brzydkie wnętrze", "Zła lokalizacja", "Zły układ", "Mała kuchnia", "Ciemne meble", "Podejrzane"];
@@ -80,8 +82,17 @@ const state = {
   prevView: "offers", // widok sprzed wejścia w Ustawienia (podpowiedź „gdzie” w zgłoszeniu)
   reports: [],
   reportsError: false,
-  reportDraft: ""
+  reportDraft: "",
+  filters: { ...EMPTY_FILTERS }, // filtry ofert bieżącego profilu (pamiętane na tym urządzeniu)
+  filtersOpen: false
 };
+const FILTERS_KEY = (pid) => "mieszkania-filtry-" + spaceId + "-" + pid;
+const loadFilters = (pid) => { try { return normalizeFilters(JSON.parse(localStorage.getItem(FILTERS_KEY(pid)))); } catch { return { ...EMPTY_FILTERS }; } };
+function setFilters(patch) {
+  state.filters = normalizeFilters({ ...state.filters, ...patch });
+  try { localStorage.setItem(FILTERS_KEY(state.profileId), JSON.stringify(state.filters)); } catch { /* blokada */ }
+  render();
+}
 const APP_VERSION = new URL(import.meta.url).searchParams.get("v") || "dev";
 
 let migrating = false;
@@ -162,6 +173,7 @@ function switchProfile(id) {
   remember(id);
   state.draft = null; state.dirty = false; state.openOpinion = null; state.status = "nowa";
   state.offers = [];
+  state.filters = loadFilters(id); state.filtersOpen = false;
   setProfileDoc();
   unsubOffers();
   unsubOffers = watchOffers(spaceId, id, (offers) => {
@@ -190,6 +202,7 @@ function render() {
   const nodes = [];
   if (DEMO) nodes.push(el("div", { class: "demo-banner" }, "Tryb demo: dane zapisują się tylko w tej przeglądarce. Po wklejeniu konfiguracji Firebase będą wspólne dla wszystkich z linkiem."));
   if (v !== "settings") nodes.push(profileBar());
+  if (v === "offers" || v === "criteria") nodes.push(inactiveBanner());
   if (v === "settings") nodes.push(renderSettings());
   if (v === "offers") nodes.push(renderOffers());
   if (v === "criteria") nodes.push(renderCriteria());
@@ -228,7 +241,7 @@ function renderSettings() {
   drawInstall();
 
   return el("div", { class: "settings" },
-    el("div", { class: "section-head" }, el("h1", {}, "Ustawienia"), el("span", { class: "hint" }, "Dotyczą tylko tego urządzenia")),
+    el("div", { class: "section-head" }, el("h1", {}, "Ustawienia"), el("span", { class: "hint" }, "Wygląd i instalacja dotyczą tylko tego urządzenia")),
     el("div", { class: "card section" },
       el("div", { class: "section-head" }, el("h2", {}, "Wygląd")),
       row("Motyw", "ciemny jest wygodniejszy wieczorem", theme),
@@ -245,7 +258,29 @@ function renderSettings() {
       el("div", { class: "section-head" }, el("h2", {}, "Aplikacja na telefonie")),
       el("p", { class: "hint", style: "margin:0 0 12px" }, "Po instalacji wyszukiwarka ma własną ikonę na ekranie głównym, otwiera się na pełnym ekranie i od razu na tej wyszukiwarce."),
       installBox),
+    inactivityCard(row),
     reportCard());
+}
+
+/** Ustawienie wspólne dla wszystkich urządzeń: wstrzymywanie wyszukiwania w nieaktywnych profilach. */
+function inactivityCard(row) {
+  const rows = activeProfiles(state.profiles).map((p) => {
+    const act = activityState(p);
+    const sub = !act.enabled ? "nie wstrzymuje się, szuka według harmonogramu"
+      : act.inactive ? `nieaktywny: wyszukiwanie wstrzymane (${act.idleDays} ${dayWord(act.idleDays)} bez zmian)`
+      : act.idleDays ? `aktywny, ostatnia zmiana ${act.idleDays} ${dayWord(act.idleDays)} temu` : "aktywny, zmiany dzisiaj";
+    return row(p.name || "Bez nazwy", sub, segmented([["on", "Wstrzymuj"], ["off", "Nie wstrzymuj"]], act.enabled ? "on" : "off", async (v) => {
+      try {
+        await saveProfile(spaceId, p.id, { criteria: { ...(p.criteria || {}), pauseInactive: v === "on" } });
+        if (v === "off") touchActivity(p.id);
+        toast(v === "on" ? `„${p.name}”: wstrzymanie po ${INACTIVE_DAYS} dniach bez zmian` : `„${p.name}”: wyszukiwanie bez wstrzymywania`);
+      } catch (e) { console.error(e); toast("Nie udało się zapisać"); }
+    }, "small"));
+  });
+  return el("div", { class: "card section", id: "inactivity" },
+    el("div", { class: "section-head" }, el("h2", {}, "Nieaktywne profile"), el("span", { class: "hint" }, "Wspólne dla wszystkich urządzeń")),
+    el("p", { class: "hint", style: "margin:0 0 8px" }, `Gdy w profilu przez ${INACTIVE_DAYS} dni nikt niczego nie zmieni (oceny, odrzucenia, kryteria, „Wyszukaj teraz”), profil dostaje status „nieaktywny” i automatyczne wyszukiwanie dla niego się wstrzymuje. Wraca po dowolnej zmianie albo po kliknięciu „Wznów wyszukiwanie”.`),
+    rows);
 }
 
 /* ---------- zgłoszenia błędów ---------- */
@@ -329,7 +364,8 @@ function profileBar() {
       switchProfile(p.id);
       toast("Profil: " + (p.name || ""));
     }
-  }, el("span", { class: "avatar", "aria-hidden": "true" }, (p.name || "?").trim().charAt(0).toUpperCase()), p.name || "Bez nazwy"));
+  }, el("span", { class: "avatar", "aria-hidden": "true" }, (p.name || "?").trim().charAt(0).toUpperCase()), p.name || "Bez nazwy",
+    activityState(p).inactive ? el("span", { class: "chip-status" }, "nieaktywny") : null));
 
   let form = null;
   if (state.addingProfile) {
@@ -434,8 +470,11 @@ function renderOffers() {
   if (state.strategy !== "all" && !strats.some((x) => x.id === state.strategy)) state.strategy = "all";
   const mine = state.strategy === "all" ? state.offers : state.offers.filter((o) => offerStrategies(o, c).includes(state.strategy));
   const counts = countByStatus(mine, c.mode);
+  const nFilters = activeFilterCount(state.filters);
+  const filtered = nFilters ? applyFilters(mine, state.filters, c.mode) : mine;
+  const shownCounts = nFilters ? countByStatus(filtered, c.mode) : counts;
   // to samo mieszkanie z kilku portali lub od kilku agentów pokazujemy jako jedną kartę
-  const groups = groupDuplicates(sortOffers(filterOffers(mine, c.mode, state.status), state.sort, c.mode));
+  const groups = groupDuplicates(sortOffers(filterOffers(filtered, c.mode, state.status), state.sort, c.mode));
 
   const head = el("div", { class: "section-head" },
     el("div", {},
@@ -443,6 +482,7 @@ function renderOffers() {
     ),
     segmented([["wynajem", "Wynajem"], ["kupno", "Kupno"]], c.mode, async (m) => {
       await saveProfile(spaceId, state.profileId, { criteria: { ...c, mode: m } });
+      touchActivity();
       toast(m === "kupno" ? "Przełączono na kupno" : "Przełączono na wynajem");
     }, "small")
   );
@@ -456,7 +496,7 @@ function renderOffers() {
     STATUS_TABS.map((t) => el("button", {
       class: state.status === t.key ? "is-active" : "",
       onclick: () => { state.status = t.key; render(); }
-    }, `${t.label} ${counts[t.key] ? "(" + counts[t.key] + ")" : ""}`))
+    }, `${t.label} ${shownCounts[t.key] ? "(" + shownCounts[t.key] + ")" : ""}`))
   );
   const sortSel = el("select", { class: "input", onchange: (e) => { state.sort = e.target.value; render(); } },
     [["newest", "Najnowsze"], ["cheap", "Najtańsze"], ["big", "Największe"], ["long", "Najdłużej na rynku"], ["rating", "Najwyżej ocenione"]]
@@ -465,6 +505,11 @@ function renderOffers() {
 
   const body = groups.length
     ? el("div", { class: "offers" }, groups.map((g) => offerCard(g, c)))
+    : nFilters && mine.length
+    ? el("div", { class: "card empty" },
+        el("h3", {}, "Nic nie pasuje do filtrów"),
+        el("p", {}, "Poluzuj filtry albo wyczyść je, żeby zobaczyć wszystkie oferty."),
+        el("button", { class: "btn btn-sm", onclick: () => setFilters(EMPTY_FILTERS) }, "Wyczyść filtry"))
     : el("div", { class: "card empty" },
         el("h3", {}, state.status === "nowa" ? "Wszystko ocenione" : "Pusto"),
         el("p", {}, state.status === "nowa" ? "Nowe oferty pojawią się po kolejnym przeglądzie." : "Nie ma tu jeszcze żadnych ofert."));
@@ -475,7 +520,69 @@ function renderOffers() {
     ? el("select", { class: "input", "aria-label": "Strategia", onchange: (e) => { state.strategy = e.target.value; render(); } },
         [["all", "Wszystkie strategie"], ...strats.map((x) => [x.id, x.name])].map(([v, l]) => el("option", { value: v, selected: state.strategy === v }, l)))
     : null;
-  return el("div", {}, head, searchPanel(false), stats, el("div", { class: "toolbar" }, statusSeg, el("div", { class: "toolbar-selects" }, strategySel, sortSel)), body);
+  const filterBtn = el("button", {
+    class: "btn btn-sm filter-btn" + (nFilters ? " is-on" : ""), "aria-expanded": String(state.filtersOpen),
+    onclick: () => { state.filtersOpen = !state.filtersOpen; render(); }
+  }, nFilters ? `Filtry (${nFilters})` : "Filtry");
+  return el("div", {}, head, searchPanel(false), stats,
+    el("div", { class: "toolbar" }, statusSeg, el("div", { class: "toolbar-selects" }, filterBtn, strategySel, sortSel)),
+    state.filtersOpen ? filterPanel(mine, c.mode) : null,
+    !state.filtersOpen && nFilters ? filterSummary(c.mode) : null,
+    body);
+}
+
+/* ---------- filtry ofert ---------- */
+function filterPanel(offers, mode) {
+  const f = state.filters;
+  const opts = filterOptions(offers.filter((o) => (o.mode === "kupno" ? "kupno" : "wynajem") === mode));
+  // dzielnice wybrane wcześniej zostają na liście, nawet gdy zniknęły z ofert
+  const districts = [...new Set([...opts.districts, ...f.districts])];
+  const numInput = (key, label, placeholder) => {
+    const inp = el("input", { class: "input", type: "number", inputmode: "numeric", min: "0", placeholder, "aria-label": label, value: f[key] ?? "" });
+    inp.addEventListener("change", () => setFilters({ [key]: inp.value }));
+    return el("div", { class: "field" }, el("label", {}, label), inp);
+  };
+  const check = (key, label) => el("label", { class: "check" },
+    el("input", { type: "checkbox", checked: f[key], onchange: (e) => setFilters({ [key]: e.target.checked }) }), label);
+  return el("div", { class: "card filters", role: "group", "aria-label": "Filtry ofert" },
+    el("div", { class: "filter-grid" },
+      numInput("maxPrice", mode === "kupno" ? "Cena do (zł)" : "Miesięcznie do (zł)", mode === "kupno" ? "np. 800000" : "np. 3600"),
+      numInput("minArea", "Metraż od (m²)", "np. 40"),
+      el("div", { class: "field" }, el("label", {}, "Pokoje"),
+        segmented([["", "Dowolnie"], ["1", "1+"], ["2", "2+"], ["3", "3+"], ["4", "4+"]], f.minRooms ? String(f.minRooms) : "", (v) => setFilters({ minRooms: v || null }), "small")),
+      opts.sources.length > 1 || f.source
+        ? el("div", { class: "field" }, el("label", {}, "Portal"),
+            segmented([["", "Wszystkie"], ...[...new Set([...opts.sources, f.source].filter(Boolean))].map((x) => [x, x])], f.source, (v) => setFilters({ source: v }), "small"))
+        : null),
+    districts.length > 1 || f.districts.length
+      ? el("div", { class: "field" }, el("label", {}, "Dzielnice"),
+          el("div", { class: "reasons" }, districts.map((d) => {
+            const on = f.districts.includes(d);
+            return el("button", { type: "button", class: "chip" + (on ? " want" : ""), "aria-pressed": String(on),
+              onclick: () => setFilters({ districts: on ? f.districts.filter((x) => x !== d) : [...f.districts, d] }) }, d);
+          })))
+      : null,
+    el("div", { class: "filter-foot" },
+      el("div", { class: "filter-checks" }, check("balcony", "Z balkonem"), check("privateOnly", "Bez pośrednika")),
+      el("div", { style: "display:flex;gap:8px" },
+        activeFilterCount(f) ? el("button", { class: "btn btn-sm btn-ghost", onclick: () => setFilters(EMPTY_FILTERS) }, "Wyczyść") : null,
+        el("button", { class: "btn btn-sm btn-primary", onclick: () => { state.filtersOpen = false; render(); } }, "Gotowe"))));
+}
+
+/** Zwinięte filtry: krótka lista włączonych, żeby było widać, czemu ofert jest mniej. */
+function filterSummary(mode) {
+  const f = state.filters;
+  const parts = [];
+  if (f.maxPrice) parts.push(`do ${money(f.maxPrice)}${mode === "kupno" ? "" : "/mies."}`);
+  if (f.minArea) parts.push(`od ${fmt.format(f.minArea)} m²`);
+  if (f.minRooms) parts.push(`${f.minRooms}+ pok.`);
+  if (f.districts.length) parts.push(f.districts.join(", "));
+  if (f.source) parts.push(f.source);
+  if (f.balcony) parts.push("z balkonem");
+  if (f.privateOnly) parts.push("bez pośrednika");
+  return el("div", { class: "filter-summary" },
+    el("span", {}, "Filtry: " + parts.join(" · ")),
+    el("button", { class: "btn btn-sm btn-ghost", onclick: () => setFilters(EMPTY_FILTERS) }, "Wyczyść"));
 }
 
 /* ---------- wyszukiwanie: przycisk i status ---------- */
@@ -506,8 +613,13 @@ function searchPanel(first) {
   else if (st.kind === "running") status = `Trwa wyszukiwanie (od ${clock(st.since)}). Zwykle trwa kilka minut, oferty pojawią się tu same.`;
   else {
     const last = p.lastReviewAt ? dateTime(new Date(p.lastReviewAt)) : (p.lastReview || "").replace("T", ", ");
+    const act = activityState(p, now);
     status = [last ? `Ostatnie wyszukiwanie: ${last}.` : null,
-      next ? `Następne automatycznie: ${next}.` : "Automatyczne wyszukiwanie jest wyłączone."].filter(Boolean).join(" ");
+      act.inactive ? "Automatyczne wyszukiwanie wstrzymane (profil nieaktywny)."
+        : next ? `Następne automatycznie: ${next}.` : "Automatyczne wyszukiwanie jest wyłączone.",
+      !act.inactive && act.enabled && next && act.daysLeft <= 2
+        ? `Bez zmian od ${act.idleDays} ${dayWord(act.idleDays)}: za ${act.daysLeft} ${dayWord(act.daysLeft)} wyszukiwanie się wstrzyma.` : null
+    ].filter(Boolean).join(" ");
   }
   const toSchedule = el("button", { class: "btn btn-sm btn-ghost", onclick: () => goTo("criteria", "schedule") }, first ? "Sprawdź kryteria" : "Harmonogram");
 
@@ -544,7 +656,45 @@ function statBox(v, l) { return el("div", { class: "stat" }, el("b", {}, v), el(
 
 /** Zmienia oferty grupy (to samo mieszkanie na kilku portalach) naraz. */
 function updateGroup(group, patch) {
+  touchActivity();
   return Promise.all(group.map((x) => updateOffer(spaceId, state.profileId, x.id, patch)));
+}
+
+/* ---------- aktywność profilu ---------- */
+// Każda zmiana w profilu (ocena, status, kryteria, nazwa) odnawia jego aktywność. Zapis osobno i bez
+// zgłaszania błędu, żeby nie blokować właściwej zmiany. Najwyżej raz na godzinę.
+function touchActivity(profileId = state.profileId) {
+  const p = state.profiles.find((x) => x.id === profileId);
+  if (!p) return;
+  const now = new Date();
+  if (!needsActivityTouch(p, now)) return;
+  p.lastActivityAt = now.toISOString();
+  if (state.profile?.id === profileId) state.profile.lastActivityAt = p.lastActivityAt;
+  saveProfile(spaceId, profileId, { lastActivityAt: p.lastActivityAt }).catch((e) => console.warn("Nie zapisano aktywności profilu", e?.code || e));
+}
+
+function dayWord(n) { return n === 1 ? "dzień" : "dni"; }
+
+/** Wyraźny komunikat, gdy profil jest nieaktywny i wyszukiwanie jest wstrzymane. */
+function inactiveBanner() {
+  const act = activityState(state.profile);
+  if (!act.inactive) return null;
+  const btn = el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
+    btn.disabled = true;
+    try {
+      // „Wyszukaj” liczy się jako aktywność, więc profil od razu wraca do harmonogramu
+      await saveProfile(spaceId, state.profileId, { searchRequestedAt: new Date().toISOString() });
+      touchActivity();
+      toast("Wznowiono. Wyszukiwanie ruszy przy najbliższym przeglądzie (7:00, 13:00 albo 19:00).");
+    } catch (e) { console.error(e); btn.disabled = false; toast("Nie udało się wznowić"); }
+  } }, "Wznów wyszukiwanie");
+  return el("div", { class: "inactive-banner", role: "status" },
+    el("div", {},
+      el("b", {}, `Profil „${state.profile.name || ""}” jest nieaktywny`),
+      el("p", {}, `Od ${act.idleDays} ${dayWord(act.idleDays)} nic tu nie zmieniono, więc automatyczne wyszukiwanie jest wstrzymane i nowe oferty nie są dopisywane. ` +
+        "Wystarczy ocenić ofertę, zmienić kryteria albo kliknąć „Wznów wyszukiwanie”.")),
+    el("div", { class: "inactive-actions" }, btn,
+      el("button", { class: "btn btn-sm btn-ghost", onclick: () => goTo("settings", "inactivity") }, "Ustawienia")));
 }
 
 function offerCard(group, c) {
@@ -891,6 +1041,9 @@ function renderCriteria() {
       el("button", { class: "btn btn-sm btn-ghost", style: "color:#fff;border-color:rgba(255,255,255,.3)", onclick: () => { state.draft = null; state.dirty = false; render(); } }, "Cofnij"),
       el("button", { class: "btn btn-primary btn-sm", onclick: async () => {
         try {
+          // przełącznik wstrzymywania jest w Ustawieniach: nie nadpisujemy go starszą kopią z formularza
+          const cur = state.profile.criteria.pauseInactive;
+          if (cur === undefined) delete d.pauseInactive; else d.pauseInactive = cur;
           await saveProfile(spaceId, state.profileId, { criteria: d, criteriaUpdatedAt: new Date().toISOString() });
           state.dirty = false; state.draft = null; toast("Zapisano kryteria"); render();
         } catch (e) { console.error(e); toast("Nie udało się zapisać"); }
@@ -940,7 +1093,7 @@ function renderAbout() {
           const n = profName.value.trim();
           const err = profileNameError(n, others);
           if (err && !/najwyżej \d+ profili/.test(err)) { toast(err); return; }
-          await saveProfile(spaceId, state.profileId, { name: n }); toast("Zapisano nazwę profilu");
+          await saveProfile(spaceId, state.profileId, { name: n }); touchActivity(); toast("Zapisano nazwę profilu");
         } }, "Zmień nazwę")),
       others.length
         ? el("button", { class: "btn btn-sm btn-ghost danger", style: "margin-top:14px", onclick: async () => {
