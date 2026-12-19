@@ -174,11 +174,15 @@ test("prawdziwy plik firebase-config.js z repozytorium daje się odczytać", asy
 import { normalizeSchedule, nextRun, describeRun, searchState, warsawParts, SCHEDULE_HOURS, everReviewed } from "../logic.js";
 
 test("harmonogram: domyślny w kryteriach i porządkowanie złych danych", () => {
-  assert.deepEqual(defaultCriteria().schedule, { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], hour: 15 });
-  assert.deepEqual(mergeDefaults({}).schedule.hour, 15);
-  assert.deepEqual(normalizeSchedule({ enabled: false, days: [3, 3, 9, "1", 0], hour: 3 }), { enabled: false, days: [1, 3], hour: 15 });
-  assert.deepEqual(normalizeSchedule({ days: [], hour: 22 }), { enabled: true, days: [], hour: 22 });
-  assert.ok(SCHEDULE_HOURS.includes(7) && SCHEDULE_HOURS.includes(22) && !SCHEDULE_HOURS.includes(23));
+  assert.deepEqual(defaultCriteria().schedule, { enabled: true, days: [1, 2, 3, 4, 5, 6, 7], hour: 13 });
+  assert.deepEqual(mergeDefaults({}).schedule.hour, 13);
+  assert.deepEqual(normalizeSchedule({ enabled: false, days: [3, 3, 9, "1", 0], hour: 3 }), { enabled: false, days: [1, 3], hour: 13 });
+  assert.deepEqual(normalizeSchedule({ days: [], hour: 22 }), { enabled: true, days: [], hour: 19 });
+  assert.deepEqual(SCHEDULE_HOURS, [7, 13, 19]);
+});
+
+test("harmonogram: starsze godziny trafiają na najbliższą późniejszą porę przeglądu", () => {
+  assert.deepEqual([7, 8, 13, 15, 19, 20, 22].map((h) => normalizeSchedule({ hour: h }).hour), [7, 13, 13, 19, 19, 19, 19]);
 });
 
 test("harmonogram: czas polski także zimą i latem", () => {
@@ -189,11 +193,11 @@ test("harmonogram: czas polski także zimą i latem", () => {
 test("harmonogram: najbliższy termin i jego opis", () => {
   const sat = new Date("2026-12-12T11:50:00Z"); // sobota 12:50 w Warszawie
   const all = [1, 2, 3, 4, 5, 6, 7];
-  assert.equal(describeRun(nextRun({ hour: 15, days: all }, sat), sat), "dziś o 15:00");
-  assert.equal(describeRun(nextRun({ hour: 12, days: all }, sat), sat), "jutro o 12:00");
-  assert.equal(describeRun(nextRun({ hour: 9, days: [1] }, sat), sat), "pn 14.12 o 9:00");
-  assert.equal(describeRun(nextRun({ hour: 12, days: [6] }, sat), sat), "so 19.12 o 12:00");
-  assert.equal(nextRun({ hour: 15, days: all }, sat).at.toISOString(), "2026-12-12T14:00:00.000Z");
+  assert.equal(describeRun(nextRun({ hour: 19, days: all }, sat), sat), "dziś o 19:00");
+  assert.equal(describeRun(nextRun({ hour: 7, days: all }, sat), sat), "jutro o 7:00");
+  assert.equal(describeRun(nextRun({ hour: 13, days: [1] }, sat), sat), "pn 14.12 o 13:00");
+  assert.equal(describeRun(nextRun({ hour: 7, days: [6] }, sat), sat), "so 19.12 o 7:00");
+  assert.equal(nextRun({ hour: 15, days: all }, sat).at.toISOString(), "2026-12-12T18:00:00.000Z");
   assert.equal(nextRun({ enabled: false, hour: 15, days: all }, sat), null);
   assert.equal(nextRun({ hour: 15, days: [] }, sat), null);
   assert.equal(describeRun(null), null);

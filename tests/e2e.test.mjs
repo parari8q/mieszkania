@@ -399,7 +399,7 @@ test("profil z ofertami: pasek z przyciskiem Wyszukaj teraz i następnym termine
   const page = await newPage();
   await createSpace(page);
   const bar = page.locator(".search-bar");
-  assert.match(await bar.textContent(), /Następne automatycznie: (dziś|jutro) o 15:00/);
+  assert.match(await bar.textContent(), /Następne automatycznie: (dziś|jutro) o (13|19):00/);
   await bar.getByRole("button", { name: "Wyszukaj teraz" }).click();
   await page.waitForFunction(() => document.querySelector(".search-bar")?.classList.contains("busy"));
   assert.match(await bar.textContent(), /Zlecono o/);
@@ -412,15 +412,15 @@ test("harmonogram: dni, godzina i wyłączenie zapisują się w kryteriach profi
   await page.locator(".search-bar").getByRole("button", { name: "Harmonogram" }).click();
   const card = page.locator("#schedule");
   for (const d of ["Wt", "Śr", "Pt", "So", "Nd"]) await card.locator(".chip.day", { hasText: d }).click();
-  await card.getByLabel("Godzina wyszukiwania").selectOption("9");
-  assert.match(await card.locator(".section-head .hint").textContent(), /Następne wyszukiwanie: .* o 9:00/);
+  await card.getByLabel("Godzina wyszukiwania").selectOption("13");
+  assert.match(await card.locator(".section-head .hint").textContent(), /Następne wyszukiwanie: .* o 13:00/);
   assert.match(await card.locator(".section-head .hint").textContent(), /(pn|cz|jutro|dziś)/);
   await page.locator(".save-bar").getByRole("button", { name: "Zapisz" }).click();
   await page.reload();
   await page.locator('.tab[data-view="criteria"]').click();
   const on = await page.locator("#schedule .chip.day.want").allTextContents();
   assert.deepEqual(on, ["Pn", "Cz"]);
-  assert.equal(await page.locator("#schedule").getByLabel("Godzina wyszukiwania").inputValue(), "9");
+  assert.equal(await page.locator("#schedule").getByLabel("Godzina wyszukiwania").inputValue(), "13");
   // wyłączenie automatu
   await page.locator("#schedule .toggle-row input").uncheck();
   assert.ok(await page.locator("#schedule .schedule-body").isHidden());

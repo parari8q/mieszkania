@@ -31,17 +31,16 @@ Klucz `apiKey` z Firebase nie jest hasłem: jest widoczny w każdej stronie korz
 3. Ustawcie kryteria w zakładce *Kryteria*.
 
 ### 4. Przegląd ofert (harmonogram i przycisk „Wyszukaj teraz”)
-Harmonogram (dni i godzina) ustawia się osobno dla każdego profilu w zakładce *Kryteria*, a przycisk *Wyszukaj teraz* jest w zakładce *Oferty*. Samo wyszukiwanie robi zaplanowane zadanie w Claude, które zagląda do bazy co godzinę między 7 a 22 (`CRON_TZ=Europe/Warsaw 7 7-22 * * *`). Jeśli w którymś profilu kliknięto *Wyszukaj* albo wypadła jego pora z harmonogramu (`agent/firestore.py due`), przeszukuje ten profil; w przeciwnym razie kończy od razu. Kliknięcie ruszy więc najpóźniej w ciągu godziny.
+Harmonogram (dni i pora: 7, 13 albo 19) ustawia się osobno dla każdego profilu w zakładce *Kryteria*, a przycisk *Wyszukaj teraz* jest w zakładce *Oferty*. Samo wyszukiwanie robi GitHub Action *Przegląd ofert* (`.github/workflows/przeglad.yml`) co 6 godzin: 7:07, 13:07 i 19:07 czasu polskiego. Jeśli w którymś profilu kliknięto *Wyszukaj* albo wypadła jego pora z harmonogramu (`agent/firestore.py due`), przeszukuje ten profil; w przeciwnym razie kończy od razu. Kliknięcie ruszy więc przy najbliższym przeglądzie.
+
+Skrypt `agent/przeglad.py` sam pobiera najnowsze ogłoszenia z Otodom, OLX i Adresowo, odsiewa je po liczbach (cena, pokoje, metraż, dzielnice, świeżość), a resztę ocenia model Gemini przez API według `agent/OCENA.md` (pasuje czy nie, podsumowanie, uwagi, czerwone flagi, okolica, media). Raz dziennie sprawdza też aktualność zapisanych ofert i dopisuje do *Czego unikać* powtarzające się powody odrzuceń. Odrzucone oferty pamięta przez 10 dni (cache Actions), żeby nie oceniać ich drugi raz.
 
 **Nieaktywne profile.** Gdy w profilu przez 7 dni nikt niczego nie zmieni (oceny, odrzucenia, kryteria, nazwa, „Wyszukaj teraz”), aplikacja pokazuje przy nim status *nieaktywny* i wyraźny komunikat z przyciskiem *Wznów wyszukiwanie*, a `due` pomija go w harmonogramie. Każda zmiana albo kliknięcie *Wznów* przywraca profil. W *Ustawieniach* (karta *Nieaktywne profile*) można to wyłączyć dla każdego profilu (`criteria.pauseInactive = false`). Aktywność zapisuje się w polu `lastActivityAt` profilu (wymaga opublikowania aktualnych `firestore.rules`).
 
 **Filtry ofert.** Przycisk *Filtry* w zakładce *Oferty*: koszt miesięczny/cena do, metraż od, pokoje, dzielnice, portal, balkon, bez pośrednika. Filtry pamięta każde urządzenie osobno dla każdego profilu.
 
-Zadanie potrzebuje:
-- dostępu sieciowego do `firestore.googleapis.com` (Claude: Settings → Capabilities → dozwolone domeny),
-- identyfikatora projektu Firebase, klucza `apiKey` i identyfikatora `s` z linku.
 
-Każde uruchomienie klonuje to repozytorium, czyta `agent/PRZEGLAD.md` i wykonuje kroki, zapisując oferty przez `agent/firestore.py`.
+Sekrety repozytorium (Settings → Secrets and variables → Actions): `GEMINI_API_KEY` (klucz z Google AI Studio, wystarcza darmowy limit) i `SPACE_ID` (identyfikator `s` z linku). Opcjonalnie zmienna `GEMINI_MODEL`; bez niej skrypt próbuje po kolei kilku modeli Flash. Ręcznie: Actions → *Przegląd ofert* → *Run workflow* (opcja „wszystkie” przeszukuje od razu każdy profil, „próba” niczego nie zapisuje). Log jest publiczny, więc skrypt nie wypisuje nazw profili.
 
 ### 5. Zgłoszenia błędów
 W zakładce *Ustawienia* jest karta *Zgłoś błąd*. Zgłoszenie trafia do `spaces/{s}/reports` razem z wersją plików, widokiem, przeglądarką i ostatnimi błędami strony. Co godzinę (7–22) Claude czyta nowe zgłoszenia (`agent/firestore.py reports`), ocenia, czy to błąd, naprawia prawdziwe i odpisuje w aplikacji (`report ID STATUS "odpowiedź"`). Szczegóły w `agent/ZGLOSZENIA.md`. Po zmianie `firestore.rules` trzeba je opublikować w konsoli Firebase.
@@ -51,7 +50,7 @@ Uruchamiają się automatycznie na GitHubie przy każdym wypchnięciu kodu (zak�
 
 | polecenie | co sprawdza |
 |---|---|
-| `npm test` | logika aplikacji (`logic.js`), spójność strony, reguł, pomocnika i instrukcji przeglądu, pomocnik `agent/firestore.py` z atrapą Firestore |
+| `npm test` | logika aplikacji (`logic.js`), spójność strony, reguł, pomocnika i instrukcji przeglądu, pomocnik `agent/firestore.py` z atrapą Firestore, przegląd `agent/przeglad.py` z atrapami portali i Gemini |
 | `npm run test:e2e` | aplikacja w prawdziwej przeglądarce w trybie demo: tworzenie, oceny, odrzucanie, kryteria, kupno, telefon, ochrona przed wstrzyknięciem HTML |
 | `npm run test:rules` | reguły Firestore na emulatorze (potrzebna Java) |
 

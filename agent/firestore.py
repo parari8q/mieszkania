@@ -44,7 +44,21 @@ import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WARSAW = ZoneInfo("Europe/Warsaw")
-SCHEDULE_HOURS = range(7, 23)  # tak samo jak SCHEDULE_HOURS w logic.js
+SCHEDULE_HOURS = (7, 13, 19)  # tak samo jak SCHEDULE_HOURS w logic.js: przegląd (GitHub Action) rusza co 6 godzin
+
+
+def slot_hour(hour):
+    """Godzina z harmonogramu → pora przeglądu, która ją obsłuży (najbliższa nie wcześniejsza, najpóźniej 19).
+    Starsze profile mają zapisane dowolne godziny 7–22; godzina spoza tego zakresu → None."""
+    try:
+        hour = int(hour)
+    except (TypeError, ValueError):
+        return None
+    if not 7 <= hour <= 22:
+        return None
+    return next((h for h in SCHEDULE_HOURS if h >= hour), SCHEDULE_HOURS[-1])
+
+
 # Nieaktywne profile: tak samo jak INACTIVE_DAYS i INACTIVITY_SINCE w logic.js
 INACTIVE_DAYS = 7
 INACTIVITY_SINCE = datetime.datetime(2026, 12, 19, tzinfo=datetime.timezone.utc)
@@ -206,13 +220,13 @@ def due_reason(profile, now):
     # nieaktywny profil: harmonogram wstrzymany, dopóki ktoś czegoś nie zmieni albo nie kliknie "Wznów"
     if is_inactive(profile, now):
         return None
-    sched = (profile.get("criteria") or {}).get("schedule") or {"enabled": True, "days": [1, 2, 3, 4, 5, 6, 7], "hour": 15}
+    sched = (profile.get("criteria") or {}).get("schedule") or {"enabled": True, "days": [1, 2, 3, 4, 5, 6, 7], "hour": 13}
     if sched.get("enabled") is False:
         return None
     local = now.astimezone(WARSAW)
-    hour = sched.get("hour", 15)
+    hour = slot_hour(sched.get("hour", 13))
     days = sched.get("days", [1, 2, 3, 4, 5, 6, 7])
-    if local.isoweekday() not in days or hour not in SCHEDULE_HOURS or local.hour < hour:
+    if local.isoweekday() not in days or hour is None or local.hour < hour:
         return None
     slot = local.replace(hour=hour, minute=0, second=0, microsecond=0)
     if done and done >= slot:

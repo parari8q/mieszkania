@@ -316,20 +316,20 @@ class DueTests(unittest.TestCase):
     ALL = [1, 2, 3, 4, 5, 6, 7]
 
     def p(self, **kw):
-        crit = {"schedule": kw.pop("schedule", {"enabled": True, "days": self.ALL, "hour": 15})}
+        crit = {"schedule": kw.pop("schedule", {"enabled": True, "days": self.ALL, "hour": 13})}
         return {"criteria": crit, **kw}
 
     def test_schedule_before_and_after_hour(self):
-        self.assertIsNone(fs.due_reason(self.p(), utc("2026-12-12T13:07:00Z")))          # 14:07
-        self.assertEqual(fs.due_reason(self.p(), utc("2026-12-12T14:07:00Z")), "harmonogram")  # 15:07
+        self.assertIsNone(fs.due_reason(self.p(), utc("2026-12-12T11:07:00Z")))          # 12:07
+        self.assertEqual(fs.due_reason(self.p(), utc("2026-12-12T12:07:00Z")), "harmonogram")  # 13:07
         self.assertEqual(fs.due_reason(self.p(), utc("2026-12-12T20:07:00Z")), "harmonogram")  # spóźnione: nadal dziś
 
     def test_schedule_done_today_is_not_repeated(self):
-        prof = self.p(lastReviewAt="2026-12-12T14:20:00Z")
+        prof = self.p(lastReviewAt="2026-12-12T12:20:00Z")
         self.assertIsNone(fs.due_reason(prof, utc("2026-12-12T16:07:00Z")))
         # przegląd przed dzisiejszą porą (rano, po kliknięciu) nie zastępuje harmonogramu
         prof = self.p(lastReviewAt="2026-12-12T08:20:00Z")
-        self.assertEqual(fs.due_reason(prof, utc("2026-12-12T14:07:00Z")), "harmonogram")
+        self.assertEqual(fs.due_reason(prof, utc("2026-12-12T12:07:00Z")), "harmonogram")
 
     def test_schedule_days_and_disabled(self):
         self.assertIsNone(fs.due_reason(self.p(schedule={"days": [1, 4], "hour": 15}), utc("2026-12-12T14:07:00Z")))
@@ -337,11 +337,18 @@ class DueTests(unittest.TestCase):
         self.assertIsNone(fs.due_reason(self.p(schedule={"enabled": False, "days": self.ALL, "hour": 9}), utc("2026-12-12T14:07:00Z")))
         self.assertIsNone(fs.due_reason(self.p(schedule={"days": self.ALL, "hour": 3}), utc("2026-12-12T14:07:00Z")))
 
+    def test_old_hours_snap_to_next_run(self):
+        # zapisana 15 (sprzed przeglądu co 6 godzin) → obsłuży ją przegląd o 19
+        prof = self.p(schedule={"days": self.ALL, "hour": 15})
+        self.assertIsNone(fs.due_reason(prof, utc("2026-12-12T14:07:00Z")))   # 15:07
+        self.assertEqual(fs.due_reason(prof, utc("2026-12-12T18:07:00Z")), "harmonogram")  # 19:07
+        self.assertEqual([fs.slot_hour(h) for h in (6, 7, 8, 13, 14, 19, 22, 23)], [None, 7, 13, 13, 19, 19, 19, None])
+
     def test_summer_time(self):
-        # lipiec: UTC+2, godzina 15 w Warszawie to 13 UTC
-        prof = self.p(schedule={"days": self.ALL, "hour": 15}, lastActivityAt="2027-07-01T10:00:00Z")
-        self.assertIsNone(fs.due_reason(prof, utc("2027-07-05T12:07:00Z")))
-        self.assertEqual(fs.due_reason(prof, utc("2027-07-05T13:07:00Z")), "harmonogram")
+        # lipiec: UTC+2, godzina 13 w Warszawie to 11 UTC
+        prof = self.p(schedule={"days": self.ALL, "hour": 13}, lastActivityAt="2027-07-01T10:00:00Z")
+        self.assertIsNone(fs.due_reason(prof, utc("2027-07-05T10:07:00Z")))
+        self.assertEqual(fs.due_reason(prof, utc("2027-07-05T11:07:00Z")), "harmonogram")
 
     def test_inactive_profile_is_skipped(self):
         # 7 dni bez zmian: harmonogram wstrzymany
