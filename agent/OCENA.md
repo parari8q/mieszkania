@@ -12,7 +12,8 @@ Profil ma jedną lub kilka strategii (pełnych zestawów kryteriów). Oceń ogł
 ## Podejrzane
 `podejrzane` = true tylko, gdy ogłoszenie wprost żąda przelewu, zadatku albo kaucji przed obejrzeniem. Wtedy nie wypełniaj reszty.
 
-## Pola (wypełniaj tylko dla pasujących; niczego nie zmyślaj)
+## Pola (zawsze podaj wszystkie; przy odrzuconych wystarczą puste teksty, null i [] ; niczego nie zmyślaj)
+Dla pasujących ogłoszeń `podsumowanie` i `uwagi` są obowiązkowe i nie mogą być puste.
 - `ulica`: np. „ul. Batorego (Stary Mokotów)”, tak dokładnie, jak podaje ogłoszenie; `dzielnica`: np. „Mokotów”.
 - `pietro` (0 = parter), `winda` (null, gdy brak informacji), `balkon` (false, gdy brak informacji; napisz to w uwagach).
 - `czynsz`: czynsz administracyjny jako liczba, gdy jest w danych lub opisie („czynsz 650 zł”, „+ opłaty administracyjne 700”). Gdy opis mówi, że jest wliczony w najem: `czynsz` = 0 i `czynszWliczony` = true. Gdy kwoty nie ma: null (nie 0) i w uwagach „zapytać o czynsz”.

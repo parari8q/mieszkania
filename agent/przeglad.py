@@ -425,6 +425,7 @@ class GeminiError(Exception):
 
 _MODEL_IDX = [0]
 _LAST_CALL = [0.0]
+_USED = []
 
 
 def gemini(system, user, schema):
@@ -452,6 +453,9 @@ def gemini(system, user, schema):
                     res = json.loads(r.read())
                 parts = (((res.get("candidates") or [{}])[0].get("content") or {}).get("parts") or [])
                 text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+                if model not in _USED:
+                    _USED.append(model)
+                    print(f"  Gemini: {model}")
                 return json.loads(text)
             except urllib.error.HTTPError as e:
                 msg = e.read().decode(errors="replace")[:300]
@@ -506,7 +510,10 @@ EVAL_SCHEMA = {
             "podsumowanie": {"type": "STRING"},
             "uwagi": {"type": "STRING"},
         },
-        "required": ["id", "pasuje", "strategie", "powod", "punkty"],
+        # wszystko wymagane: bez tego model czasem zwraca same podstawowe pola i oferta trafia bez opisu
+        "required": ["id", "pasuje", "strategie", "powod", "podejrzane", "punkty", "wyjatek", "ulica", "dzielnica", "pietro",
+                     "winda", "balkon", "czynsz", "czynszWliczony", "media", "rokBudowy", "prywatnie", "dataOgloszenia",
+                     "flagi", "okolica", "podsumowanie", "uwagi"],
     },
 }
 
@@ -730,6 +737,8 @@ def review_profile(p, now, seen):
             pseen[o["id"]] = {"r": "podejrzane", "d": today}
             continue
         ids = [s for s in v.get("strategie") or [] if s in {x["id"] for x in strats}]
+        if v.get("pasuje") and ids and not (v.get("podsumowanie") or "").strip():
+            continue  # niepełna odpowiedź: bez zapamiętania, oceni się przy następnym przeglądzie
         if not v.get("pasuje") or not ids:
             r = (v.get("powod") or "inne").strip().lower()[:40]
             reasons[r] += 1
