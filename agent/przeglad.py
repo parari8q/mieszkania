@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -377,7 +378,7 @@ def strategies(c):
 
 
 def norm(s):
-    return re.sub(r"[^a-ząćęłńóśźż]", "", str(s or "").lower())
+    return re.sub(r"[^a-z0-9ąćęłńóśźż]", "", str(s or "").lower())
 
 
 def prefilter(o, mode, strat):
@@ -736,36 +737,35 @@ def review_profile(p, now, seen):
             continue
         passed.append((o, v, ids))
 
-    # 6. zapis: najlepsze najpierw, po równo między strategiami, do limitu dziennego
-    per_day = int(fs.num(c.get("perDay")) or 10)
-    room = max(0, per_day - sum(1 for o in offers if o.get("dodano") == today))
-    passed.sort(key=lambda x: -(x[1].get("punkty") or 0))
-    chosen, by_strat = [], Counter()
-    while passed and len(chosen) < room:
-        pick = min(passed, key=lambda x: (min(by_strat[s] for s in x[2]), -(x[1].get("punkty") or 0)))
-        passed.remove(pick)
-        chosen.append(pick)
-        for s in pick[2]:
-            by_strat[s] += 1
-    added, dupes = [], []
-    to_add = []
-    for o, v, ids in chosen:
+    # 6. zapis: duplikaty zapisanych ofert → link w takzeNa; reszta najlepsze najpierw, po równo między strategiami
+    report_dupes = []
+    fresh_ones = []
+    for o, v, ids in passed:
         rec = build_offer(o, v, ids, mode)
         dup = next((e for e in offers if same_flat(rec, e)), None)
         if dup:
-            dupes.append((dup["id"], rec))
-            continue
-        to_add.append(rec)
-    if to_add and not DRY:
-        path = os.path.join("/tmp", f"oferty-{pid}.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(to_add, f, ensure_ascii=False)
-        fs.cmd_add(path)
-    for oid, rec in dupes:
+            report_dupes.append((dup["id"], rec))
+        else:
+            fresh_ones.append((rec, v, ids))
+    for oid, rec in report_dupes:
         if not DRY:
             fs.cmd_also(oid, rec["serwis"], rec["link"])
         report.append(f"duplikat {oid}: dopisano {rec['serwis']}")
-    added = to_add
+    per_day = int(fs.num(c.get("perDay")) or 10)
+    room = max(0, per_day - sum(1 for o in offers if o.get("dodano") == today))
+    fresh_ones.sort(key=lambda x: -(x[1].get("punkty") or 0))
+    added, by_strat = [], Counter()
+    while fresh_ones and len(added) < room:
+        pick = min(fresh_ones, key=lambda x: (min(by_strat[s] for s in x[2]), -(x[1].get("punkty") or 0)))
+        fresh_ones.remove(pick)
+        added.append(pick[0])
+        for s in pick[2]:
+            by_strat[s] += 1
+    if added and not DRY:
+        path = os.path.join(tempfile.gettempdir(), f"oferty-{pid}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(added, f, ensure_ascii=False)
+        fs.cmd_add(path)
     for rec in added:
         log(f"- dodano {rec['serwis']}, {rec.get('dzielnica', '')}, {rec.get('metraz')} m², {rec.get('cena')} zł: {rec.get('podsumowanie', '')}")
 
