@@ -339,9 +339,33 @@ class DueTests(unittest.TestCase):
 
     def test_summer_time(self):
         # lipiec: UTC+2, godzina 15 w Warszawie to 13 UTC
-        prof = self.p(schedule={"days": self.ALL, "hour": 15})
+        prof = self.p(schedule={"days": self.ALL, "hour": 15}, lastActivityAt="2027-07-01T10:00:00Z")
         self.assertIsNone(fs.due_reason(prof, utc("2027-07-05T12:07:00Z")))
         self.assertEqual(fs.due_reason(prof, utc("2027-07-05T13:07:00Z")), "harmonogram")
+
+    def test_inactive_profile_is_skipped(self):
+        # 7 dni bez zmian: harmonogram wstrzymany
+        prof = self.p(lastActivityAt="2027-01-01T15:00:00Z")
+        self.assertEqual(fs.due_reason(prof, utc("2027-01-08T14:07:00Z")), "harmonogram")  # 6 dni 23 h
+        self.assertIsNone(fs.due_reason(prof, utc("2027-01-09T14:07:00Z")))
+        prof = self.p(lastActivityAt="2027-01-01T10:00:00Z")
+        self.assertTrue(fs.is_inactive(prof, utc("2027-01-08T14:07:00Z")))
+        # każda zmiana człowieka liczy się jako aktywność
+        self.assertEqual(fs.due_reason(self.p(lastActivityAt="2027-01-01T10:00:00Z", criteriaUpdatedAt="2027-01-06T10:00:00Z"),
+                                       utc("2027-01-08T14:07:00Z")), "harmonogram")
+        # "Wznów"/"Wyszukaj" działa od razu
+        self.assertEqual(fs.due_reason(self.p(lastActivityAt="2027-01-01T10:00:00Z", searchRequestedAt="2027-01-20T10:00:00Z"),
+                                       utc("2027-01-20T10:07:00Z")), "zlecone")
+        # wyłączone wstrzymywanie
+        off = self.p(lastActivityAt="2027-01-01T10:00:00Z")
+        off["criteria"]["pauseInactive"] = False
+        self.assertEqual(fs.due_reason(off, utc("2027-02-08T14:07:00Z")), "harmonogram")
+
+    def test_inactivity_counts_from_feature_start(self):
+        # stare profile bez lastActivityAt: liczymy od wprowadzenia funkcji, nie od createdAt
+        old = self.p(createdAt="2026-10-01T10:00:00Z")
+        self.assertFalse(fs.is_inactive(old, utc("2026-12-25T14:07:00Z")))
+        self.assertTrue(fs.is_inactive(old, utc("2026-12-26T00:00:00Z")))
 
     def test_request_wins_and_is_cleared_by_review(self):
         now = utc("2026-12-12T09:07:00Z")  # 10:07, przed porą harmonogramu

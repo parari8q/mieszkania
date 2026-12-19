@@ -33,6 +33,10 @@ Klucz `apiKey` z Firebase nie jest hasłem: jest widoczny w każdej stronie korz
 ### 4. Przegląd ofert (harmonogram i przycisk „Wyszukaj teraz”)
 Harmonogram (dni i godzina) ustawia się osobno dla każdego profilu w zakładce *Kryteria*, a przycisk *Wyszukaj teraz* jest w zakładce *Oferty*. Samo wyszukiwanie robi zaplanowane zadanie w Claude, które zagląda do bazy co godzinę między 7 a 22 (`CRON_TZ=Europe/Warsaw 7 7-22 * * *`). Jeśli w którymś profilu kliknięto *Wyszukaj* albo wypadła jego pora z harmonogramu (`agent/firestore.py due`), przeszukuje ten profil; w przeciwnym razie kończy od razu. Kliknięcie ruszy więc najpóźniej w ciągu godziny.
 
+**Nieaktywne profile.** Gdy w profilu przez 7 dni nikt niczego nie zmieni (oceny, odrzucenia, kryteria, nazwa, „Wyszukaj teraz”), aplikacja pokazuje przy nim status *nieaktywny* i wyraźny komunikat z przyciskiem *Wznów wyszukiwanie*, a `due` pomija go w harmonogramie. Każda zmiana albo kliknięcie *Wznów* przywraca profil. W *Ustawieniach* (karta *Nieaktywne profile*) można to wyłączyć dla każdego profilu (`criteria.pauseInactive = false`). Aktywność zapisuje się w polu `lastActivityAt` profilu (wymaga opublikowania aktualnych `firestore.rules`).
+
+**Filtry ofert.** Przycisk *Filtry* w zakładce *Oferty*: koszt miesięczny/cena do, metraż od, pokoje, dzielnice, portal, balkon, bez pośrednika. Filtry pamięta każde urządzenie osobno dla każdego profilu.
+
 Zadanie potrzebuje:
 - dostępu sieciowego do `firestore.googleapis.com` (Claude: Settings → Capabilities → dozwolone domeny),
 - identyfikatora projektu Firebase, klucza `apiKey` i identyfikatora `s` z linku.

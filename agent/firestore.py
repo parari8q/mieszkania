@@ -12,7 +12,8 @@ Wszystkie polecenia poza "profiles" działają na jednym profilu: --profile ID a
 Gdy jest tylko jeden profil, można go nie podawać.
 
 Polecenia:
-  due                        wypisuje profile, które trzeba teraz przeszukać (kliknięte "Wyszukaj" albo pora z harmonogramu)
+  due                        wypisuje profile, które trzeba teraz przeszukać (kliknięte "Wyszukaj" albo pora z harmonogramu);
+                             nieaktywne profile (7 dni bez zmian) pomija, chyba że ktoś kliknął "Wyszukaj"/"Wznów"
   start                      zaznacza, że przegląd profilu właśnie ruszył (strona pokazuje "Trwa wyszukiwanie")
   profiles                   wypisuje aktywne profile: id, nazwa, tryb (wynajem/kupno)
   urls                       wypisuje gotowe adresy wyników OLX i Otodom dla kryteriów profilu (najnowsze, 2 strony)
@@ -44,6 +45,9 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 WARSAW = ZoneInfo("Europe/Warsaw")
 SCHEDULE_HOURS = range(7, 23)  # tak samo jak SCHEDULE_HOURS w logic.js
+# Nieaktywne profile: tak samo jak INACTIVE_DAYS i INACTIVITY_SINCE w logic.js
+INACTIVE_DAYS = 7
+INACTIVITY_SINCE = datetime.datetime(2026, 12, 19, tzinfo=datetime.timezone.utc)
 
 
 def load_config():
@@ -176,6 +180,19 @@ def parse_ts(value):
     return t if t.tzinfo else t.replace(tzinfo=WARSAW)
 
 
+def last_activity(profile):
+    """Ostatnia zmiana w profilu zrobiona przez człowieka (oceny, kryteria, "Wyszukaj")."""
+    times = [parse_ts(profile.get(k)) for k in ("lastActivityAt", "criteriaUpdatedAt", "searchRequestedAt", "createdAt")]
+    return max([t for t in times if t] + [INACTIVITY_SINCE])
+
+
+def is_inactive(profile, now):
+    """Profil bez zmian od INACTIVE_DAYS dni, o ile wstrzymywanie nie jest wyłączone (criteria.pauseInactive)."""
+    if (profile.get("criteria") or {}).get("pauseInactive") is False:
+        return False
+    return now - last_activity(profile) >= datetime.timedelta(days=INACTIVE_DAYS)
+
+
 def due_reason(profile, now):
     """Dlaczego profil trzeba teraz przeszukać: "zlecone", "harmonogram" albo None."""
     done = parse_ts(profile.get("lastReviewAt")) or parse_ts(profile.get("lastReview"))
@@ -186,6 +203,9 @@ def due_reason(profile, now):
         return None
     if requested and (not done or requested > done):
         return "zlecone"
+    # nieaktywny profil: harmonogram wstrzymany, dopóki ktoś czegoś nie zmieni albo nie kliknie "Wznów"
+    if is_inactive(profile, now):
+        return None
     sched = (profile.get("criteria") or {}).get("schedule") or {"enabled": True, "days": [1, 2, 3, 4, 5, 6, 7], "hour": 15}
     if sched.get("enabled") is False:
         return None
