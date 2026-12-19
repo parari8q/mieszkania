@@ -322,6 +322,15 @@ class ReviewTests(unittest.TestCase):
             pg.review_profile(p, NOW, seen)
         self.assertNotIn("olx-ID6", sent)
 
+    def test_incomplete_verdict_is_not_saved(self):
+        orig = self.fake_eval
+        self.fake_eval = lambda batch, *a: {k: ({**v, "podsumowanie": ""} if k == "olx-ID5" else v)
+                                            for k, v in orig(batch).items()}
+        seen, _ = self.run_review()
+        offers = self.offers()
+        self.assertNotIn("olx-ID5", offers)
+        self.assertNotIn("olx-ID5", seen["ania12345678"], "oceni się jeszcze raz przy następnym przeglądzie")
+
     def test_gemini_down_still_finishes_review(self):
         def boom(*a):
             raise pg.GeminiError("limit")
