@@ -116,6 +116,12 @@ test("zgłoszenia innych aplikacji: tworzenie, lista, odpowiedź", async () => {
   await assertFails(updateDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1"), { opis: "podmienione" }));
   await assertFails(updateDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1"), { status: "usuniete" }));
   await assertFails(deleteDoc(doc(db, "apps", "poe-crafting", "reports", "zgloszenie1")));
+  // dashboard smarthome wysyla pelny zestaw pol
+  const sh = { opis: "Nie mogę zmienić nazwy kategorii", gdzie: "Zadania · Dom", strona: "/SmartHome/dashboard.html", wersja: "2026122001",
+    urzadzenie: "Mozilla/5.0", ekran: "412x915", bledy: ["12:00:00 TypeError"], createdAt: "2026-12-20T12:00:00Z", status: "nowe" };
+  await assertSucceeds(setDoc(doc(db, "apps", "smarthome", "reports", "zgloszenie5"), sh));
+  await assertSucceeds(getDocs(collection(db, "apps", "smarthome", "reports")));
+  await assertSucceeds(updateDoc(doc(db, "apps", "smarthome", "reports", "zgloszenie5"), { status: "naprawione", odpowiedz: "Poprawione." }));
 });
 
 test("zgłoszenia innych aplikacji: nieznana aplikacja, zły status, obce pola", async () => {
